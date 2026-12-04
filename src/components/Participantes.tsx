@@ -460,6 +460,11 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
                     {i.contatoConfirmou === "Confirmou" ? " · Confirmou" : ""}
                     {closerDe(i) ? ` · Closer: ${closerDe(i)}` : ""}
                   </span>
+                  {/* Produto que a pessoa já tem: o closer precisa saber antes
+                      de abordar (não oferecer o que ela já comprou). */}
+                  {i.temProduto && i.produtos && (
+                    <span className="block truncate text-xs font-medium text-accent">Já tem: {i.produtos}</span>
+                  )}
                   {/* Quem fechou aparece embaixo do nome: na lista cheia é o que
                       o time pergunta primeiro ("quem já pegou essa?"). */}
                   {!compradores.has(i.email) && porEmail.has(i.email) && (
@@ -490,6 +495,16 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
                   {ehNaoAluno(i) && (
                     <Badge tone="outline" className="whitespace-nowrap">
                       Não aluno
+                    </Badge>
+                  )}
+                  {i.temProduto && (
+                    <Badge tone="accent" className="whitespace-nowrap">
+                      Tem produto
+                    </Badge>
+                  )}
+                  {i.extras.academico === true && (
+                    <Badge tone="outline" className="whitespace-nowrap">
+                      Acadêmico
                     </Badge>
                   )}
                   {compradores.has(i.email) && <Badge tone="success">Comprou</Badge>}
@@ -696,7 +711,7 @@ function Ficha({
           <Linha label="Faixa etária" valor={i.idade} />
           <Linha label="Já é aluno(a)" valor={i.jaAluno === null ? null : i.jaAluno ? "Sim" : "Não"} />
           <Linha label="Ingresso" valor={i.categoriaTicket} />
-          <Linha label="Produtos" valor={i.produtos} />
+          <Linha label="Produto que já tem" valor={i.produtos} />
         </CardContent>
       </Card>
 
