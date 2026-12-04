@@ -18,7 +18,8 @@ import { CLASSES, normalizarEmail, type Classe, type Inscrito } from "./analise"
 import type { Venda } from "./types";
 import { calcularInsights, type Insights, type Pessoa, type Sinal } from "./insights-lead-score";
 import { calcularScoreSugerido, type ScoreSugerido } from "./score-sugerido";
-import { analisarAbertas, type Abertas } from "./respostas-abertas";
+import { analisarAbertas, type Abertas, type Frase } from "./respostas-abertas";
+import { compararComAvatar, NAO_PERGUNTADOS, type Avatar } from "./avatar-dsd";
 import { CRITERIOS } from "./insights-lead-score";
 
 export type EventoRelatorio = { id: string; nome: string; dataInicio: string | null };
@@ -59,6 +60,7 @@ export type ResumoEvento = {
   insights: Insights | null;
   sugerido: ScoreSugerido | null;
   abertas: Abertas | null;
+  avatar: Avatar | null;
 };
 
 const pct = (parte: number, todo: number) => (todo > 0 ? Math.round((parte / todo) * 1000) / 10 : 0);
@@ -142,6 +144,7 @@ export function resumirEvento(evento: EventoRelatorio, inscritos: Inscrito[], ve
     insights: inscritos.length ? calcularInsights(pessoas) : null,
     sugerido: inscritos.length ? calcularScoreSugerido(pessoas) : null,
     abertas: inscritos.length ? analisarAbertas(pessoas) : null,
+    avatar: inscritos.length ? compararComAvatar(pessoas) : null,
   };
 }
 
@@ -201,6 +204,7 @@ export function montarRelatorio(
     insights: comBase.length ? calcularInsights(comBase.flatMap((r) => r.pessoas)) : null,
     sugerido: comBase.length ? calcularScoreSugerido(comBase.flatMap((r) => r.pessoas)) : null,
     abertas: comBase.length ? analisarAbertas(comBase.flatMap((r) => r.pessoas)) : null,
+    avatar: comBase.length ? compararComAvatar(comBase.flatMap((r) => r.pessoas)) : null,
   };
   return { eventos: resumos, total };
 }
@@ -316,33 +320,59 @@ ${baixos}
 <p class="nota"><b>Atenção:</b> esta pontuação foi tirada destas mesmas vendas, então tende a parecer melhor aqui do que vai ser no próximo evento. Valide aplicando no próximo evento antes de trocar a regra de vez.</p>`;
 }
 
+function frasesHtml(l: Frase[], limite = 40) {
+  if (!l.length) return `<p class="nota">—</p>`;
+  return `<ul class="frasesc">${l
+    .slice(0, limite)
+    .map((f) => `<li>“${esc(f.texto)}” <span class="leg">${selo(f.classe)}${f.comprou ? ` comprou · ${reais(f.coletado)}` : ""} · ${esc(f.pergunta)}</span></li>`)
+    .join("")}</ul>${l.length > limite ? `<p class="nota">+ ${l.length - limite} frases (estão nos dados do arquivo).</p>` : ""}`;
+}
+
 function blocoAbertas(ab: Abertas | null) {
   if (!ab)
-    return `<h3>Dores reais (respostas abertas)</h3><p class="nota">Este grupo não tem respostas abertas suficientes (o formulário do evento não perguntou, ou menos de 20 pessoas responderam). Desejos e sonhos não são perguntados em nenhum formulário hoje.</p>`;
-  const tab = (l: { termo: string; pessoas: number; compradores: number; conversao: number; lift: number; coletado: number }[], vazio: string) =>
-    l.length
-      ? `<div class="rolar"><table><thead><tr><th>Tema (palavra usada)</th><th class="n">Pessoas que citaram</th><th class="n">Compraram</th><th class="n">Conversão</th><th class="n">× média</th><th class="n">Coletado</th></tr></thead><tbody>${l
-          .map((t) => `<tr><td>${esc(t.termo)}</td><td class="n">${t.pessoas}</td><td class="n">${t.compradores}</td><td class="n">${pctTxt(t.conversao)}</td><td class="n">${t.lift.toLocaleString("pt-BR")}×</td><td class="n">${reais(t.coletado)}</td></tr>`)
-          .join("")}</tbody></table></div>`
-      : `<p class="nota">${vazio}</p>`;
-  const perguntas = ab.perguntas
-    .map((q) => `<h4>${esc(q.titulo)} <span class="leg">${q.responderam} responderam, ${q.compradoresQueResponderam} compraram</span></h4>
-<div class="caixa mais"><b>Dores que mais vendem</b> (quem cita converte bem acima da média):${tab(q.temasQueVendem, "Nenhum tema se destacou com amostra suficiente.")}</div>
-<details><summary>Temas mais citados por quem comprou</summary>${tab(q.temasCompradores, "—")}</details>
-<details><summary>Temas muito citados que quase não compram</summary>${tab(q.temasQueNaoVendem, "—")}</details>`)
+    return `<h3>Dores reais (respostas abertas)</h3><p class="nota">Este grupo não tem respostas abertas suficientes (o formulário do evento não perguntou, ou menos de 20 pessoas responderam).</p>`;
+  const linhas = ab.temas
+    .map((t) => `<tr${t.lift >= 1.3 && t.compradores >= 2 ? ' class="destaque"' : ""}><td>${esc(t.nome)}<small>${esc(t.grupo)}</small></td><td class="n">${t.pessoas}</td><td class="n">${t.compradores}</td><td class="n"><b>${pctTxt(t.conversao)}</b></td><td class="n">${t.lift.toLocaleString("pt-BR")}×</td><td class="n">${reais(t.coletado)}</td></tr>`)
     .join("");
-  const lista = ab.compradores
-    .slice(0, 60)
-    .map((c) => `<tr><td>${selo(c.classe)}</td><td class="n">${reais(c.coletado)}</td>${PERGUNTAS_TITULOS.map((t) => `<td>${esc(c.respostas[t] ?? "")}</td>`).join("")}</tr>`)
+  const frases = ab.temas
+    .map((t) => `<details><summary><b>${esc(t.nome)}</b> <span class="leg">${t.compradores} compradores de ${t.pessoas} · ${pctTxt(t.conversao)}</span></summary>
+<h4>O que escreveram os que compraram</h4>${frasesHtml(t.frasesCompradores)}
+<h4>Exemplos de quem não comprou</h4>${frasesHtml(t.frasesOutros, 8)}</details>`)
+    .join("");
+  const porComprador = ab.porComprador
+    .map((c) => `<tr><td>${selo(c.classe)}</td><td class="n">${reais(c.coletado)}</td>${PERGUNTAS_TITULOS.map((t) => `<td>${esc(c.respostas[t] ?? "")}</td>`).join("")}<td><small>${esc(c.temas.join(" · ") || "sem tema")}</small></td></tr>`)
     .join("");
   return `<h3>Dores reais (respostas abertas)</h3>
-<p>Quem respondeu as duas perguntas abertas com detalhe converteu <b>${pctTxt(ab.detalhadas.conversao)}</b> (${ab.detalhadas.pessoas} pessoas); quem respondeu curto, <b>${pctTxt(ab.curtas.conversao)}</b> (${ab.curtas.pessoas}).</p>
-${perguntas}
-<details><summary><b>O que cada comprador escreveu</b> (${ab.compradores.length}, do que mais pagou ao que menos pagou)</summary>
-<div class="rolar"><table><thead><tr><th>Classe</th><th class="n">Coletado</th>${PERGUNTAS_TITULOS.map((t) => `<th>${esc(t)}</th>`).join("")}</tr></thead><tbody>${lista}</tbody></table></div></details>
-<p class="nota">Desejos e sonhos não são perguntados em nenhum formulário hoje; para medir, inclua uma pergunta aberta como “Qual o seu maior objetivo na odontologia para os próximos 12 meses?”.</p>`;
+<p>Cada resposta é lida <b>inteira</b> e entra nos temas de sentido que ela expressa (uma frase pode ter mais de um). Os temas de negócio são as dores do avatar da mentoria; os clínicos vêm das respostas dos eventos. ${ab.responderam} pessoas responderam com conteúdo; ${ab.compradores} compraram (média ${pctTxt(ab.conversaoMedia)}).</p>
+<div class="rolar"><table><thead><tr><th>Tema</th><th class="n">Pessoas</th><th class="n">Compraram</th><th class="n">Conversão</th><th class="n">× média</th><th class="n">Coletado</th></tr></thead><tbody>${linhas}
+<tr class="pouca"><td>Sem tema reconhecido</td><td class="n">${ab.semTema.pessoas}</td><td class="n">${ab.semTema.compradores}</td><td class="n">${pctTxt(ab.semTema.conversao)}</td><td></td><td></td></tr></tbody></table></div>
+<p class="nota">Linhas destacadas: tema que converte 1,3× a média ou mais. Quem respondeu as duas perguntas com detalhe converteu ${pctTxt(ab.detalhadas.conversao)} (${ab.detalhadas.pessoas}); quem respondeu curto, ${pctTxt(ab.curtas.conversao)} (${ab.curtas.pessoas}).</p>
+<h4>As frases completas, tema por tema</h4>${frases}
+${ab.semTema.frases.length ? `<details><summary><b>Compradores cuja resposta não caiu em nenhum tema</b> (${ab.semTema.frases.length} frases)</summary>${frasesHtml(ab.semTema.frases)}</details>` : ""}
+<details><summary><b>O que cada comprador escreveu</b> (${ab.porComprador.length}, do que mais pagou ao que menos pagou)</summary>
+<div class="rolar"><table><thead><tr><th>Classe</th><th class="n">Coletado</th>${PERGUNTAS_TITULOS.map((t) => `<th>${esc(t)}</th>`).join("")}<th>Temas</th></tr></thead><tbody>${porComprador}</tbody></table></div></details>
+<p class="nota">A classificação aqui é feita por expressões (sem IA), para ser instantânea no app. A leitura fina, frase por frase e pelo contexto, é feita pelo Claude a partir do arquivo: ele leva todas as respostas embutidas.</p>`;
 }
 const PERGUNTAS_TITULOS = ["Maior barreira / dificuldade", "O que mais confunde"];
+
+function blocoAvatar(av: Avatar | null) {
+  if (!av) return "";
+  const crit = av.criterios
+    .map((c) => `<tr><td>${esc(c.nome)}</td><td class="n">${esc(c.alunas)}</td><td class="n">${pctTxt(c.pctBase)}</td><td class="n"><b>${pctTxt(c.pctCompradores)}</b></td><td class="n">${pctTxt(c.convBate)}</td><td class="n">${pctTxt(c.convNaoBate)}</td><td class="n">${c.comDado}</td></tr>`)
+    .join("");
+  const ader = av.porAderencia
+    .filter((x) => x.pessoas)
+    .map((x) => `<tr><td>${esc(x.bate)}</td><td class="n">${x.pessoas}</td><td class="n">${x.compradores}</td><td class="n"><b>${pctTxt(x.conversao)}</b></td><td class="n">${reais(x.coletado)}</td></tr>`)
+    .join("");
+  const ac = av.avatarCompleto;
+  return `<h3>Comparação com o avatar da Mentoria DSD</h3>
+<p class="nota">Avatar tirado das 168 alunas que compraram a mentoria: mulher, mais de 45 anos, fatura mais de R$ 7.500/mês, consultório próprio, fatura menos de R$ 5.000 com perio, sem convênio; dor principal é cobrar alto e fechar o tratamento.</p>
+<div class="rolar"><table><thead><tr><th>Critério do avatar</th><th class="n">Nas alunas</th><th class="n">Nos inscritos</th><th class="n">Nos compradores</th><th class="n">Conversão de quem bate</th><th class="n">De quem não bate</th><th class="n">Pessoas com dado</th></tr></thead><tbody>${crit}</tbody></table></div>
+<h4>Quanto mais perto do avatar, mais compra?</h4>
+<div class="rolar"><table><thead><tr><th>Bate com mulher + 45+ + fatura acima de R$ 7.500</th><th class="n">Pessoas</th><th class="n">Compraram</th><th class="n">Conversão</th><th class="n">Coletado</th></tr></thead><tbody>${ader}</tbody></table></div>
+${ac.pessoas ? `<p>Das <b>${ac.pessoas}</b> pessoas que são o avatar completo, <b>${ac.emClasseBaixa}</b> estão hoje em D, E ou F no score. Classes delas: ${av.avatarCompletoPorClasse.map((x) => `${selo(x.classe)} ${x.n}${x.compradores ? ` (${x.compradores} compraram)` : ""}`).join(" ")}.</p>` : ""}
+<p class="nota"><b>Não perguntado no formulário do evento</b> (falta coletar para comparar com o avatar): ${NAO_PERGUNTADOS.map(esc).join("; ")}.</p>`;
+}
 
 /**
  * Dados por pessoa, sem nome/e-mail/telefone, embutidos no HTML para análise
@@ -365,7 +395,7 @@ function dadosEmbutidos(rel: { eventos: ResumoEvento[] }) {
   return JSON.stringify(linhas).replace(/</g, "\\u003c");
 }
 
-function blocoInsights(ins: Insights | null, sg: ScoreSugerido | null, ab: Abertas | null) {
+function blocoInsights(ins: Insights | null, sg: ScoreSugerido | null, ab: Abertas | null, av: Avatar | null) {
   if (!ins) return "";
   const frases = ins.frases.map((f) => `<li>${f}</li>`).join("");
   const r = ins.recomendacoes;
@@ -427,7 +457,7 @@ ${mc.tracos.length ? `<ul>${mc.tracos.map((t) => `<li>${esc(t.criterio)} “${es
   const inv = ins.inversoes.length
     ? `<h4>Classes fora de ordem</h4><ul>${ins.inversoes.map((v) => `<li>Classe ${esc(v.pior)} converteu ${pctTxt(v.convPior)}, mais que a ${esc(v.melhor)} (${pctTxt(v.convMelhor)}).</li>`).join("")}</ul>`
     : "";
-  return `<div class="insights"><h3>Lead score sugerido pelas vendas reais</h3>${blocoSugerido(sg)}${blocoAbertas(ab)}<details class="descr"><summary><b>Análise descritiva</b> <span class="leg">o que os compradores têm em comum, quem mais coletou, cada pergunta em detalhe</span></summary><h4>Resumo</h4><ul class="frases">${frases}</ul>
+  return `<div class="insights">${blocoAvatar(av)}<h3>Lead score sugerido pelas vendas reais</h3>${blocoSugerido(sg)}${blocoAbertas(ab)}<details class="descr"><summary><b>Análise descritiva</b> <span class="leg">o que os compradores têm em comum, quem mais coletou, cada pergunta em detalhe</span></summary><h4>Resumo</h4><ul class="frases">${frases}</ul>
 ${padroes}
 ${comum}
 ${coletas}
@@ -459,8 +489,8 @@ ${tabelaVendas(r)}
   const insightsFinais = rel.total.insights
     ? `<section id="insights"><h2>Insights: qual lead score potencializar</h2>
 <p class="sub">Todos os eventos com lead score juntos. Cada evento separado está logo abaixo, para conferir se o padrão se repete.</p>
-${blocoInsights(rel.total.insights, rel.total.sugerido, rel.total.abertas)}
-${comInsights.length > 1 ? comInsights.map((r) => `<details class="evins"><summary><b>Insights só de ${esc(r.evento.nome)}</b></summary>${blocoInsights(r.insights, r.sugerido, r.abertas)}</details>`).join("") : ""}</section>`
+${blocoInsights(rel.total.insights, rel.total.sugerido, rel.total.abertas, rel.total.avatar)}
+${comInsights.length > 1 ? comInsights.map((r) => `<details class="evins"><summary><b>Insights só de ${esc(r.evento.nome)}</b></summary>${blocoInsights(r.insights, r.sugerido, r.abertas, r.avatar)}</details>`).join("") : ""}</section>`
     : "";
   return `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -489,6 +519,7 @@ tr.melhor td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
 h4{font-size:14px;margin:18px 0 6px}.insights ul{padding-left:18px;margin:6px 0}.insights li{margin:6px 0}
 .frases li{font-size:15px}details{border:1px solid var(--bd);border-radius:10px;padding:8px 10px;margin:8px 0}summary{cursor:pointer}
 details.evins{margin-top:14px}.caixa{border-left:4px solid var(--bd);padding:6px 0 6px 12px;margin:10px 0}.caixa.mais{border-color:#3f9a5a}.caixa.menos{border-color:#c0564b}.caixa.ok{border-color:var(--ac)}td.sep,th.sep{border-left:2px solid var(--bd)}.sobe{color:#3f9a5a}.desce{color:#c0564b}details.descr{margin-top:22px}
+.frasesc{padding-left:18px}.frasesc li{margin:6px 0}
 tr.destaque td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
 tr.pouca td{opacity:.5}
 .nota,.vazio{color:var(--mut);font-size:13px}
