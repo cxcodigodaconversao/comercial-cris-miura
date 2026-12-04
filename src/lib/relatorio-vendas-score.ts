@@ -33,7 +33,8 @@ export type LinhaClasse = {
   compradores: number;
   conversao: number; // % de inscritos da classe que compraram
   vendas: number;
-  volume: number;
+  volume: number; // vendido (valor da venda)
+  coletado: number; // recebido no evento
   pctDasVendas: number; // % das vendas casadas que vieram desta classe
 };
 
@@ -42,6 +43,7 @@ export type ResumoEvento = {
   totalInscritos: number;
   totalVendas: number;
   volume: number;
+  coletado: number;
   vendasCasadas: number;
   vendasForaDaBase: number;
   compradores: number;
@@ -74,6 +76,7 @@ function montarClasses(inscritos: Inscrito[], casadas: VendaComScore[]): LinhaCl
       conversao: pct(compradores, grupo.length),
       vendas: vendasDaClasse.length,
       volume: vendasDaClasse.reduce((a, v) => a + (v.venda.valor || 0), 0),
+      coletado: vendasDaClasse.reduce((a, v) => a + (v.venda.recebido || 0), 0),
       pctDasVendas: pct(vendasDaClasse.length, totalCasadas),
     };
   });
@@ -108,6 +111,7 @@ export function resumirEvento(evento: EventoRelatorio, inscritos: Inscrito[], ve
     totalInscritos: inscritos.length,
     totalVendas: lista.length,
     volume: lista.reduce((a, v) => a + (v.venda.valor || 0), 0),
+    coletado: lista.reduce((a, v) => a + (v.venda.recebido || 0), 0),
     vendasCasadas: casadas.length,
     vendasForaDaBase: lista.length - casadas.length,
     compradores,
@@ -150,6 +154,7 @@ export function montarRelatorio(
       conversao: pct(comp, inscr),
       vendas: vds,
       volume: linhas.reduce((a, l) => a + l.volume, 0),
+      coletado: linhas.reduce((a, l) => a + l.coletado, 0),
       pctDasVendas: pct(vds, todasCasadas.length),
     };
   });
@@ -161,6 +166,7 @@ export function montarRelatorio(
     totalInscritos,
     totalVendas: todasVendas.length,
     volume: todasVendas.reduce((a, v) => a + (v.venda.valor || 0), 0),
+    coletado: todasVendas.reduce((a, v) => a + (v.venda.recebido || 0), 0),
     vendasCasadas: todasCasadas.length,
     vendasForaDaBase: todasVendas.length - todasCasadas.length,
     compradores,
@@ -211,16 +217,16 @@ function tabelaClasses(r: ResumoEvento) {
 <td>${selo(c.classe)} <span class="leg">${esc(LEGENDA[c.classe])}</span></td>
 <td class="n">${c.inscritos}</td><td class="n">${c.compradores}</td>
 <td class="barra"><div><i style="width:${(100 * c.conversao) / maxConv}%;background:${COR[c.classe]}"></i></div><b>${pctTxt(c.conversao)}</b></td>
-<td class="n">${c.vendas}</td><td class="n">${pctTxt(c.pctDasVendas)}</td><td class="n">${reais(c.volume)}</td></tr>`
+<td class="n">${c.vendas}</td><td class="n">${pctTxt(c.pctDasVendas)}</td><td class="n">${reais(c.volume)}</td><td class="n">${reais(c.coletado)}</td><td class="n">${pctTxt(pct(c.coletado, c.volume))}</td><td class="n">${c.vendas ? reais(c.coletado / c.vendas) : "—"}</td></tr>`
     )
     .join("");
-  return `<div class="rolar"><table class="classes"><thead><tr><th>Classe</th><th class="n">Inscritos</th><th class="n">Compraram</th><th>Conversão</th><th class="n">Vendas</th><th class="n">% das vendas</th><th class="n">Volume</th></tr></thead><tbody>${linhas}</tbody></table></div>
+  return `<div class="rolar"><table class="classes"><thead><tr><th>Classe</th><th class="n">Inscritos</th><th class="n">Compraram</th><th>Conversão</th><th class="n">Vendas</th><th class="n">% das vendas</th><th class="n">Vendido</th><th class="n">Coletado</th><th class="n">% coletado</th><th class="n">Coletado por venda</th></tr></thead><tbody>${linhas}</tbody></table></div>
 ${melhor ? `<p class="nota">Maior conversão: <b>classe ${esc(melhor.classe)}</b> (${pctTxt(melhor.conversao)} dos inscritos compraram). Classes com menos de 5 inscritos não entram no destaque.</p>` : ""}`;
 }
 
 function kpis(r: ResumoEvento) {
   const k = (v: string, l: string) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
-  return `<div class="kpis">${k(String(r.totalVendas), "Vendas")}${k(reais(r.volume), "Volume")}${k(String(r.totalInscritos), "Inscritos com score")}${k(String(r.compradores), "Inscritos que compraram")}${k(pctTxt(r.conversaoGeral), "Conversão geral")}${k(String(r.vendasForaDaBase), "Vendas fora da base")}</div>`;
+  return `<div class="kpis">${k(String(r.totalVendas), "Vendas")}${k(reais(r.volume), "Vendido")}${k(reais(r.coletado), "Coletado no evento")}${k(pctTxt(pct(r.coletado, r.volume)), "% coletado")}${k(String(r.totalInscritos), "Inscritos com score")}${k(String(r.compradores), "Inscritos que compraram")}${k(pctTxt(r.conversaoGeral), "Conversão geral")}${k(String(r.vendasForaDaBase), "Vendas fora da base")}</div>`;
 }
 
 function tabelaVendas(r: ResumoEvento) {
@@ -239,7 +245,7 @@ function tabelaVendas(r: ResumoEvento) {
     .filter((c) => c === "Todas" || r.vendas.some((v) => v.classe === c))
     .map((c) => `<button type="button" data-filtro="${esc(c)}"${c === "Todas" ? ' class="ativo"' : ""}>${esc(c)}</button>`)
     .join("");
-  return `<div class="filtros">${filtros}</div><div class="rolar"><table class="vendas"><thead><tr><th>Classe</th><th class="n">Nota</th><th>Cliente</th><th>Closer</th><th>Produto</th><th class="n">Valor</th><th class="n">Recebido</th><th>Data</th><th>Presença</th><th>Aluno</th><th>Faturamento</th><th>Achado por</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
+  return `<div class="filtros">${filtros}</div><div class="rolar"><table class="vendas"><thead><tr><th>Classe</th><th class="n">Nota</th><th>Cliente</th><th>Closer</th><th>Produto</th><th class="n">Vendido</th><th class="n">Coletado</th><th>Data</th><th>Presença</th><th>Aluno</th><th>Faturamento</th><th>Achado por</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
 }
 
 export function gerarHtmlRelatorio(
@@ -293,7 +299,7 @@ tr.melhor td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
 <h1>Vendas por Lead Score</h1>
 <p class="sub">Comercial Cristina Miura · gerado em ${esc(quando)} · venda ligada ao inscrito do mesmo evento pelo e-mail ou, se não achar, pelo telefone.</p>
 <section id="total"><h2>Resumo de todos os eventos</h2>${kpis(rel.total)}<h3>Conversão por classe (soma dos eventos com lead score)</h3>${tabelaClasses(rel.total)}
-<p class="nota">Conversão = inscritos da classe que compraram ÷ inscritos da classe. “% das vendas” = quanto das vendas achadas na base veio de cada classe. “Fora da base” = venda cujo comprador não foi achado entre os inscritos do evento.</p></section>
+<p class="nota">Conversão = inscritos da classe que compraram ÷ inscritos da classe. “% das vendas” = quanto das vendas achadas na base veio de cada classe. “Vendido” = valor da venda; “Coletado” = o que foi recebido no evento; “% coletado” = coletado ÷ vendido. “Fora da base” = venda cujo comprador não foi achado entre os inscritos do evento.</p></section>
 <div class="topo"><label for="ev">Evento:</label><select id="ev"><option value="">Todos os eventos</option>${opcoes}</select></div>
 ${secoes}
 </main>

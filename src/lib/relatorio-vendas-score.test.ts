@@ -10,7 +10,7 @@ const insc = (eventoId: string, email: string, classe: InscritoDoEvento["classe"
 
 const venda = (id: string, eventoId: string, email: string | null, valor: number, telefone: string | null = null): Venda =>
   ({ id, eventoId, usuarioId: "u", closerNome: "Ana", emailCloser: "", cliente: "Cliente <b>", email, telefone, cpf: null, cep: null,
-     leadId: null, dataVenda: "2026-11-13", produto: "Mentoria", produtoId: null, valor, recebido: 0, faixa: null, faixaLabel: null,
+     leadId: null, dataVenda: "2026-11-13", produto: "Mentoria", produtoId: null, valor, recebido: valor / 2, faixa: null, faixaLabel: null,
      cadeira: false, valorCadeira: 0, completo: false, restante: 0, negociacao: null, observacao: null, pts: 0, pontosDetalhe: [],
      contrato: null, contratoEm: null, criadoEm: "2026-11-13T12:00:00Z" });
 
@@ -40,7 +40,8 @@ describe("relatório vendas × lead score", () => {
     expect(e1.totalVendas).toBe(4);
     expect(e1.vendasForaDaBase).toBe(1);
     const a = e1.porClasse.find((c) => c.classe === "A")!;
-    expect(a).toMatchObject({ inscritos: 2, compradores: 2, conversao: 100, vendas: 3, volume: 1800 });
+    expect(a).toMatchObject({ inscritos: 2, compradores: 2, conversao: 100, vendas: 3, volume: 1800, coletado: 900 });
+    expect(e1.coletado).toBe(1000);
     expect(e1.porClasse.find((c) => c.classe === "C")!.conversao).toBe(0);
     expect(e1.vendas.find((v) => v.venda.id === "3")!.casouPor).toBe("telefone");
     // Total só soma eventos com lead score: o e2 (sem inscritos) fica de fora.
