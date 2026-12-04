@@ -18,6 +18,8 @@ import { CLASSES, normalizarEmail, type Classe, type Inscrito } from "./analise"
 import type { Venda } from "./types";
 import { calcularInsights, type Insights, type Pessoa, type Sinal } from "./insights-lead-score";
 import { calcularScoreSugerido, type ScoreSugerido } from "./score-sugerido";
+import { analisarAbertas, type Abertas } from "./respostas-abertas";
+import { CRITERIOS } from "./insights-lead-score";
 
 export type EventoRelatorio = { id: string; nome: string; dataInicio: string | null };
 export type InscritoDoEvento = Inscrito & { eventoId: string };
@@ -56,6 +58,7 @@ export type ResumoEvento = {
   pessoas: Pessoa[];
   insights: Insights | null;
   sugerido: ScoreSugerido | null;
+  abertas: Abertas | null;
 };
 
 const pct = (parte: number, todo: number) => (todo > 0 ? Math.round((parte / todo) * 1000) / 10 : 0);
@@ -138,6 +141,7 @@ export function resumirEvento(evento: EventoRelatorio, inscritos: Inscrito[], ve
     pessoas,
     insights: inscritos.length ? calcularInsights(pessoas) : null,
     sugerido: inscritos.length ? calcularScoreSugerido(pessoas) : null,
+    abertas: inscritos.length ? analisarAbertas(pessoas) : null,
   };
 }
 
@@ -196,6 +200,7 @@ export function montarRelatorio(
     pessoas: comBase.flatMap((r) => r.pessoas),
     insights: comBase.length ? calcularInsights(comBase.flatMap((r) => r.pessoas)) : null,
     sugerido: comBase.length ? calcularScoreSugerido(comBase.flatMap((r) => r.pessoas)) : null,
+    abertas: comBase.length ? analisarAbertas(comBase.flatMap((r) => r.pessoas)) : null,
   };
   return { eventos: resumos, total };
 }
@@ -311,7 +316,56 @@ ${baixos}
 <p class="nota"><b>Atenção:</b> esta pontuação foi tirada destas mesmas vendas, então tende a parecer melhor aqui do que vai ser no próximo evento. Valide aplicando no próximo evento antes de trocar a regra de vez.</p>`;
 }
 
-function blocoInsights(ins: Insights | null, sg: ScoreSugerido | null) {
+function blocoAbertas(ab: Abertas | null) {
+  if (!ab)
+    return `<h3>Dores reais (respostas abertas)</h3><p class="nota">Este grupo não tem respostas abertas suficientes (o formulário do evento não perguntou, ou menos de 20 pessoas responderam). Desejos e sonhos não são perguntados em nenhum formulário hoje.</p>`;
+  const tab = (l: { termo: string; pessoas: number; compradores: number; conversao: number; lift: number; coletado: number }[], vazio: string) =>
+    l.length
+      ? `<div class="rolar"><table><thead><tr><th>Tema (palavra usada)</th><th class="n">Pessoas que citaram</th><th class="n">Compraram</th><th class="n">Conversão</th><th class="n">× média</th><th class="n">Coletado</th></tr></thead><tbody>${l
+          .map((t) => `<tr><td>${esc(t.termo)}</td><td class="n">${t.pessoas}</td><td class="n">${t.compradores}</td><td class="n">${pctTxt(t.conversao)}</td><td class="n">${t.lift.toLocaleString("pt-BR")}×</td><td class="n">${reais(t.coletado)}</td></tr>`)
+          .join("")}</tbody></table></div>`
+      : `<p class="nota">${vazio}</p>`;
+  const perguntas = ab.perguntas
+    .map((q) => `<h4>${esc(q.titulo)} <span class="leg">${q.responderam} responderam, ${q.compradoresQueResponderam} compraram</span></h4>
+<div class="caixa mais"><b>Dores que mais vendem</b> (quem cita converte bem acima da média):${tab(q.temasQueVendem, "Nenhum tema se destacou com amostra suficiente.")}</div>
+<details><summary>Temas mais citados por quem comprou</summary>${tab(q.temasCompradores, "—")}</details>
+<details><summary>Temas muito citados que quase não compram</summary>${tab(q.temasQueNaoVendem, "—")}</details>`)
+    .join("");
+  const lista = ab.compradores
+    .slice(0, 60)
+    .map((c) => `<tr><td>${selo(c.classe)}</td><td class="n">${reais(c.coletado)}</td>${PERGUNTAS_TITULOS.map((t) => `<td>${esc(c.respostas[t] ?? "")}</td>`).join("")}</tr>`)
+    .join("");
+  return `<h3>Dores reais (respostas abertas)</h3>
+<p>Quem respondeu as duas perguntas abertas com detalhe converteu <b>${pctTxt(ab.detalhadas.conversao)}</b> (${ab.detalhadas.pessoas} pessoas); quem respondeu curto, <b>${pctTxt(ab.curtas.conversao)}</b> (${ab.curtas.pessoas}).</p>
+${perguntas}
+<details><summary><b>O que cada comprador escreveu</b> (${ab.compradores.length}, do que mais pagou ao que menos pagou)</summary>
+<div class="rolar"><table><thead><tr><th>Classe</th><th class="n">Coletado</th>${PERGUNTAS_TITULOS.map((t) => `<th>${esc(t)}</th>`).join("")}</tr></thead><tbody>${lista}</tbody></table></div></details>
+<p class="nota">Desejos e sonhos não são perguntados em nenhum formulário hoje; para medir, inclua uma pergunta aberta como “Qual o seu maior objetivo na odontologia para os próximos 12 meses?”.</p>`;
+}
+const PERGUNTAS_TITULOS = ["Maior barreira / dificuldade", "O que mais confunde"];
+
+/**
+ * Dados por pessoa, sem nome/e-mail/telefone, embutidos no HTML para análise
+ * posterior (o arquivo pode ser enviado para o Claude ler os números reais).
+ */
+function dadosEmbutidos(rel: { eventos: ResumoEvento[] }) {
+  const linhas = rel.eventos.flatMap((r) =>
+    r.pessoas.map((p) => {
+      const i = p.inscrito;
+      const o: Record<string, unknown> = {
+        evento: r.evento.nome, classe: i.classe, nota: i.nota, perfil: i.perfil, comprometimento: i.comprometimento,
+        comprou: p.comprou, vendido: p.vendido, coletado: p.coletado,
+      };
+      for (const c of CRITERIOS) o[c.nome] = c.ler(i);
+      for (const k of ["barreira", "mais_confuso", "comentario", "pretende_participar", "genero", "utm_campaign", "utm_content"])
+        if (typeof i.extras[k] === "string") o[k] = i.extras[k];
+      return o;
+    })
+  );
+  return JSON.stringify(linhas).replace(/</g, "\\u003c");
+}
+
+function blocoInsights(ins: Insights | null, sg: ScoreSugerido | null, ab: Abertas | null) {
   if (!ins) return "";
   const frases = ins.frases.map((f) => `<li>${f}</li>`).join("");
   const r = ins.recomendacoes;
@@ -373,7 +427,7 @@ ${mc.tracos.length ? `<ul>${mc.tracos.map((t) => `<li>${esc(t.criterio)} “${es
   const inv = ins.inversoes.length
     ? `<h4>Classes fora de ordem</h4><ul>${ins.inversoes.map((v) => `<li>Classe ${esc(v.pior)} converteu ${pctTxt(v.convPior)}, mais que a ${esc(v.melhor)} (${pctTxt(v.convMelhor)}).</li>`).join("")}</ul>`
     : "";
-  return `<div class="insights"><h3>Lead score sugerido pelas vendas reais</h3>${blocoSugerido(sg)}<details class="descr"><summary><b>Análise descritiva</b> <span class="leg">o que os compradores têm em comum, quem mais coletou, cada pergunta em detalhe</span></summary><h4>Resumo</h4><ul class="frases">${frases}</ul>
+  return `<div class="insights"><h3>Lead score sugerido pelas vendas reais</h3>${blocoSugerido(sg)}${blocoAbertas(ab)}<details class="descr"><summary><b>Análise descritiva</b> <span class="leg">o que os compradores têm em comum, quem mais coletou, cada pergunta em detalhe</span></summary><h4>Resumo</h4><ul class="frases">${frases}</ul>
 ${padroes}
 ${comum}
 ${coletas}
@@ -405,8 +459,8 @@ ${tabelaVendas(r)}
   const insightsFinais = rel.total.insights
     ? `<section id="insights"><h2>Insights: qual lead score potencializar</h2>
 <p class="sub">Todos os eventos com lead score juntos. Cada evento separado está logo abaixo, para conferir se o padrão se repete.</p>
-${blocoInsights(rel.total.insights, rel.total.sugerido)}
-${comInsights.length > 1 ? comInsights.map((r) => `<details class="evins"><summary><b>Insights só de ${esc(r.evento.nome)}</b></summary>${blocoInsights(r.insights, r.sugerido)}</details>`).join("") : ""}</section>`
+${blocoInsights(rel.total.insights, rel.total.sugerido, rel.total.abertas)}
+${comInsights.length > 1 ? comInsights.map((r) => `<details class="evins"><summary><b>Insights só de ${esc(r.evento.nome)}</b></summary>${blocoInsights(r.insights, r.sugerido, r.abertas)}</details>`).join("") : ""}</section>`
     : "";
   return `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -451,6 +505,7 @@ tr.pouca td{opacity:.5}
 ${secoes}
 ${insightsFinais}
 </main>
+<script id="dados-analise" type="application/json">${dadosEmbutidos(rel)}</script>
 <script>
 document.getElementById('ev').addEventListener('change',function(){var v=this.value;document.querySelectorAll('section.evento').forEach(function(s){s.style.display=!v||s.id===v?'':'none'});});
 document.querySelectorAll('.filtros').forEach(function(f){f.addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;f.querySelectorAll('button').forEach(function(x){x.classList.toggle('ativo',x===b)});var c=b.dataset.filtro;f.nextElementSibling.querySelectorAll('tbody tr').forEach(function(tr){tr.style.display=c==='Todas'||tr.dataset.classe===c?'':'none'});});});
