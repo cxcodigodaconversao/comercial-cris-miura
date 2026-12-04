@@ -508,63 +508,96 @@ export function aplicarFormulario(
   return { linhas: saida, resumo: resumir("formulario", linhas.length, saida, novos, atualizados, ignoradas, []) };
 }
 
-const PTS_IDADE: Record<string, number> = {
-  "Acima de 61 anos": 10,
-  "56 - 60 anos": 10,
-  "51 - 55 anos": 10,
-  "46 - 50 anos": 9,
-  "41 - 45 anos": 7,
-  "36 - 40 anos": 5,
-  "25 - 35 anos": 3,
-};
-const PTS_PREVENCAO: Record<string, number> = {
-  "Sinto que posso melhorar": 5,
-  "Sinto que o paciente não valoriza": 4,
-  Insatisfeita: 4,
-  Satisfeita: 2,
-  "Não quero trabalhar com prevenção": -10,
-};
-
 /** Base cuja nota vem do formulário de inscrição (rubrica completa). */
 export const temRubricaCompletaDoFormulario = (base: LinhaBase[]) => base.some((r) => r.extras.rubrica === "completa");
 
-/**
- * Rubrica completa de 28/08/2026, a mesma do painel IDSD RJ (conferida
- * linha a linha contra o painel de outubro). Altera a linha.
- *   Perfil (máx. 88): faturamento 25, tempo de formado 20, já é aluno 18/10,
- *     idade 10, área 10, prevenção 5.
- *   Comprometimento (máx. 100): cadeira 40/5, pretende participar 15,
- *     acompanhante 15/8, respostas abertas 20/8, contato completo 10.
- */
+// ── Lead score de 04/12/2026 ────────────────────────────────────────────
+// Refeito a partir das vendas reais de BH, RJ e Brasília (41 vendas) e
+// aprovado pelo Everton. A classe passa a indicar chance de comprar E
+// capacidade de pagar no evento:
+//   A = valor integral · B = entrada grande no cartão + resto na recorrência
+//   ou acordos 30/60/90 · C = entrada baixa + resto na recorrência ·
+//   D, E e F = 100% na recorrência · X = recorrência depois de conhecer o lead.
+// Nota de 0 a 100:
+//   idade 20 · faturamento 20 · capacidade de pagamento 15 (aluna ou fatura
+//   acima de R$ 20 mil) · já é aluna 10/5 → "perfil" (máx. 65)
+//   respostas abertas completas 20 · dor certa nas respostas 15 → "respostas"
+//   (máx. 35). Estudante ou desempregada fica com no máximo 20.
+// Periodontista declara o faturamento que já vem da perio: até R$ 7.500 vale 0.
+// Saíram: cadeira, acompanhante, tempo de formado, área, prevenção, contato.
+// Documento: /mnt/project-files/mentoria-dsd/lead-score-proposta/.
+
+const PTS_IDADE: Record<string, number> = {
+  "46 - 50 anos": 20,
+  "51 - 55 anos": 20,
+  "56 - 60 anos": 20,
+  "36 - 40 anos": 12,
+  "Acima de 61 anos": 12,
+  "41 - 45 anos": 6,
+  "25 - 35 anos": 2,
+};
+const FAT_ALTO = new Set(["De R$ 20.001 a R$ 30.000", "De R$ 30.001 a R$ 40.000", "Acima de R$ 40.000"]);
+const FAT_MEDIO = new Set(["De R$ 7.501 a R$ 10.000", "De R$ 10.001 a R$ 20.000"]);
+const FAT_BAIXO = new Set(["Menos de R$ 5.000,01", "De R$ 5.001 a R$ 7.500"]);
+const DESEMPREGADA = "Estou desempregado(a) no momento.";
+
+const semAcento = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/** Insegurança / falta de conhecimento, lida na frase inteira. */
+const DOR_INSEGURANCA =
+  /(conhecimento|capacidade|conseguir|conseguirei|consiguir|insegur|seguranca|segura\b|sucesso|eficaz|efetivo|como tratar|nada e muito claro|tecnicas corretas|aplicando certo|saber exatamente|forma adequada)/;
+/** Adesão do paciente, valor do tratamento, cobrar. */
+const DOR_ADESAO =
+  /(colabor|cooper|ades|aderi|disciplin|regularidade|fidelid|empenh|autocuidado|motiva|convenc|entender a (necessidade|importancia)|aceit|retornar|encantamento|passar isso para o paciente|necessidade (real )?de executar|dar valor|valor|precific|pagar|captac|preco|cobr)/;
+
+/** Tipo de venda recomendado para cada classe (filtro do closer). */
+export const VENDA_POR_CLASSE: Record<string, string> = {
+  A: "Valor integral",
+  B: "Entrada grande no cartão + restante na recorrência ou acordo 30/60/90 dias",
+  C: "Entrada baixa no cartão + restante parcelado na recorrência",
+  D: "100% na recorrência",
+  E: "100% na recorrência",
+  F: "100% na recorrência",
+  X: "Parcelamento na recorrência, depois de confirmar e conhecer melhor o lead",
+};
+
+/** Pontua UMA linha com a rubrica de 04/12/2026. Altera a linha. */
 export function pontuarCompleto(r: LinhaBase): void {
   const e = r.extras;
-  const area = typeof e.area === "string" && e.area !== "Não informado" ? e.area : null;
   const s = (k: string) => (typeof e[k] === "string" ? (e[k] as string).trim() : "");
+  const fat = r.faturamento ?? "";
+  const aluna = ehAlunoCompleto(r);
+  const respondeuAluno = aluna || Boolean(e.ja_aluno_resposta) || r.ja_aluno === false;
+  const periodontista = (r.area_atuacao ?? (typeof e.area === "string" ? e.area : "")) === "Periodontia";
+
+  const ptsFat = FAT_ALTO.has(fat) ? 20 : FAT_MEDIO.has(fat) ? 13 : FAT_BAIXO.has(fat) ? (periodontista ? 0 : 5) : 0;
+  const texto = semAcento(s("barreira")) + " " + semAcento(s("mais_confuso"));
+  const letras = texto.replace(/[^a-z]/g, "").length;
+  const dor = (DOR_INSEGURANCA.test(texto) ? 10 : 0) + (DOR_ADESAO.test(texto) ? 10 : 0);
+
   const perfil: [string, number][] = [
-    ["Faturamento", PTS_FATURAMENTO[r.faturamento ?? ""] ?? 0],
-    ["Tempo de formado", PTS_TEMPO[r.tempo_formado ?? ""] ?? 0],
-    ["Já é aluno", ehAlunoCompleto(r) ? 18 : 10],
     ["Idade", PTS_IDADE[r.idade ?? ""] ?? 0],
-    ["Área", area ? (PTS_AREA[area] ?? 3) : 0],
-    ["Prevenção", PTS_PREVENCAO[s("sentimento_prevencao")] ?? 0],
+    ["Faturamento", ptsFat],
+    ["Capacidade de pagamento", aluna || FAT_ALTO.has(fat) ? 15 : 0],
+    ["Já é aluna", aluna ? 10 : respondeuAluno ? 5 : 0],
   ];
-  const abertas = s("barreira").length >= 25 && s("mais_confuso").length >= 25;
   const comp: [string, number][] = [
-    ["Cadeira", s("compromisso").startsWith("Confirmo") ? 40 : 5],
-    ["Pretende participar", s("pretende_participar") === "Sim" ? 15 : 0],
-    ["Acompanhante", s("acompanhante") === "Sim, vou levar" ? 15 : s("acompanhante") ? 8 : 0],
-    ["Respostas abertas", abertas ? 20 : s("barreira") || s("mais_confuso") ? 8 : 0],
-    // O painel RJ conta o Instagram respondido, mesmo fora do formato @perfil.
-    ["Contato completo", (e.instagram || s("instagram_raw") ? 5 : 0) + (e.cro ? 5 : 0)],
+    ["Respostas abertas completas", letras >= 60 ? 20 : letras >= 25 ? 12 : 0],
+    ["Dor certa nas respostas", Math.min(15, dor)],
   ];
   const soma = (l: [string, number][]) => l.reduce((t, [, v]) => t + v, 0);
   const p = soma(perfil);
   const c = soma(comp);
+  let nota = p + c;
+  if (r.tempo_formado === "Estudante" || fat === DESEMPREGADA) {
+    nota = Math.min(nota, 20);
+    perfil.push(["(estudante ou desempregada: máximo 20)", 0]);
+  }
   r.perfil = p;
   r.comprometimento = c;
-  r.nota = Math.round(7 * p + 3 * c) / 10;
-  r.tipo = p >= 60 ? (c >= 60 ? "completo" : "garantir presença") : c >= 60 ? "confirmado, perfil menor" : "frio nos dois";
+  r.nota = nota;
+  r.tipo = p >= 45 ? (c >= 20 ? "completo" : "perfil forte, respostas fracas") : c >= 20 ? "respostas fortes, perfil menor" : "frio nos dois";
   e.pts = { perfil, comp };
+  e.rubrica_score = "2026-12-04";
   e.form = true;
   delete e.x_motivo;
 }
@@ -572,7 +605,7 @@ export function pontuarCompleto(r: LinhaBase): void {
 const ehAlunoCompleto = (r: LinhaBase) =>
   r.extras.categoria === "Aluno" || r.extras.ja_aluno_resposta === "Sim" || r.ja_aluno === true;
 
-/** Igual a `pontuarBase`, com a rubrica completa. Sem respostas = X. */
+/** Igual a `pontuarBase`, com a rubrica completa. Sem respostas = X. Sem AA. */
 export function pontuarBaseCompleta(base: LinhaBase[]): void {
   const comNota = base.filter(temRespostas);
   for (const r of comNota) pontuarCompleto(r);
@@ -584,11 +617,13 @@ export function pontuarBaseCompleta(base: LinhaBase[]): void {
     r.extras.form = false;
     delete r.extras.pts;
     delete r.extras.rank;
+    r.extras.venda_recomendada = VENDA_POR_CLASSE.X;
     r.extras.x_motivo = r.extras.form_status
       ? "não respondeu o perfil no formulário"
       : "não está no formulário de inscrição";
   }
-  ranquear(comNota, ehAlunoCompleto);
+  ranquear(comNota, () => false);
+  for (const r of comNota) r.extras.venda_recomendada = VENDA_POR_CLASSE[r.classe];
 }
 
 function ranquear(comNota: LinhaBase[], ehAluno: (r: LinhaBase) => boolean): void {

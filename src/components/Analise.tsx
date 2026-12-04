@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Download, Upload } from "lucide-react";
+import { ChevronDown, Download, RefreshCw, Upload } from "lucide-react";
 import { supabase } from "@/lib/supabase/cliente";
 import { SELECT_ABORDAGEM, SELECT_INSCRITO } from "@/lib/consultas";
 import { fmtVal } from "@/lib/config";
@@ -99,6 +99,34 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
     } finally {
       setOcupado(false);
       if (inputRef.current) inputRef.current.value = "";
+    }
+  }
+
+  async function recalcular() {
+    setOcupado(true);
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error("Sessão expirada. Entre novamente.");
+      const res = await fetch("/api/inscritos/recalcular", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ eventoId: evento.id }),
+      });
+      const corpo = await res.json();
+      if (!res.ok) throw new Error(corpo.error || `Erro ${res.status}.`);
+      const pc = corpo.porClasse as Record<string, number>;
+      toast(
+        "sucesso",
+        "Lead score recalculado com a regra nova.",
+        `${corpo.comNota} com nota de ${corpo.total}. ` +
+          ["A", "B", "C", "D", "E", "F", "X"].filter((c) => pc[c]).map((c) => `${c} ${pc[c]}`).join(" · ")
+      );
+      await carregar();
+    } catch (e) {
+      toast("erro", "Não foi possível recalcular.", (e as Error).message);
+    } finally {
+      setOcupado(false);
     }
   }
 
@@ -326,6 +354,18 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
             <Upload className="h-4 w-4" />
             {ocupado ? "Importando..." : inscritos?.length ? "Subir planilha ou HTML" : "Importar planilha ou painel"}
           </Button>
+          {!!inscritos?.length && (
+            <>
+              <Button variant="outline" full className="mt-2" disabled={ocupado} onClick={() => void recalcular()}>
+                <RefreshCw className="h-4 w-4" />
+                {ocupado ? "Recalculando..." : "Recalcular lead score (regra nova)"}
+              </Button>
+              <p className="mt-1 text-xs text-muted">
+                Refaz nota e classe de todos os inscritos deste evento com o lead score de 04/12/2026 (A integral, B
+                entrada grande, C entrada baixa, D para baixo recorrência). Não precisa subir planilha de novo.
+              </p>
+            </>
+          )}
         </CardContent>
       </Card>
     );

@@ -616,6 +616,12 @@ function Ficha({
               {i.whatsapp && <p className="num text-xs text-muted">{i.whatsapp}</p>}
             </div>
           </div>
+          {typeof i.extras.venda_recomendada === "string" && (
+            <p className="mt-3 rounded-md border border-accent px-3 py-2 text-sm">
+              <span className="eyebrow block">Tipo de venda</span>
+              {i.extras.venda_recomendada}
+            </p>
+          )}
 
           {(wa || ig) && (
             <div className="mt-3 flex gap-2">
@@ -908,13 +914,13 @@ const LEGENDA: Record<Classe, string> = {
 };
 const LEGENDA_CURTA: Record<Classe, string> = {
   AA: "aluno no topo",
-  A: "topo 15%",
-  B: "15–30%",
-  C: "30–50%",
-  D: "50–70%",
-  E: "70–90%",
-  F: "últimos 10%",
-  X: "sem formulário",
+  A: "topo 15% · integral",
+  B: "15–30% · entrada grande",
+  C: "30–50% · entrada baixa",
+  D: "50–70% · recorrência",
+  E: "70–90% · recorrência",
+  F: "últimos 10% · recorrência",
+  X: "sem formulário · recorrência",
 };
 
 function ClasseSelo({ classe, nota, grande }: { classe: Classe; nota: number | null; grande?: boolean }) {

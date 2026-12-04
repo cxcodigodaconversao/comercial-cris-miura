@@ -163,8 +163,10 @@ describe("formulário de inscrição", () => {
     ]);
     expect(r.resumo).toMatchObject({ tipo: "formulario", novos: 2, ignoradas: 1, comNota: 1 });
     const ana = r.linhas.find((x) => x.email === "ana@x.com")!;
-    // perfil 25+20+10+9+10+5 = 79 · comp 40+15+8+20+10 = 93 · nota 0,7·79 + 0,3·93
-    expect(ana).toMatchObject({ perfil: 79, comprometimento: 93, nota: 83.2, classe: "A", whatsapp: "5534981112222" });
+    // Regra de 04/12/2026 · perfil: idade 20 + faturamento 20 + capacidade 15 + não aluna 5 = 60
+    // respostas: completas (60+ letras) 20 + dor "cobrar" 10 = 30 · nota 90
+    expect(ana).toMatchObject({ perfil: 60, comprometimento: 30, nota: 90, classe: "A", whatsapp: "5534981112222" });
+    expect(ana.extras.venda_recomendada).toBe("Valor integral");
     expect(ana.extras).toMatchObject({ rubrica: "completa", form_enviado: "11/11 17:00", instagram: "ana" });
     expect(r.linhas.find((x) => x.email === "b@x.com")!.classe).toBe("X");
     expect(usaRubricaCompleta(r.linhas)).toBe(true);
@@ -179,7 +181,8 @@ describe("formulário de inscrição", () => {
       cred({ Categoria: "ALUNO", "Check-in feito?": "Sim", "Data e hora do check-in": "04/12/2026 08:00:00", "Atualizado em": "04/12/2026 08:00:00" }),
     ]);
     const ana = c.linhas[0];
-    expect(ana).toMatchObject({ d1: true, perfil: 87, classe: "AA" });
+    // Aluna: 10 pontos em vez de 5, e não existe mais AA.
+    expect(ana).toMatchObject({ d1: true, perfil: 65, classe: "A" });
   });
 });
 
@@ -196,10 +199,44 @@ describe("lista do credenciamento (programas do aluno)", () => {
       [{ email: "b@x.com" }]
     );
     const ana = r.linhas.find((x) => x.email === "ana@x.com")!;
-    expect(ana).toMatchObject({ tem_produto: true, produtos: "Curso MDSD Online", ja_aluno: true, perfil: 87, classe: "AA" });
+    expect(ana).toMatchObject({ tem_produto: true, produtos: "Curso MDSD Online", ja_aluno: true, perfil: 65, classe: "A" });
     const bia = r.linhas.find((x) => x.email === "b@x.com")!;
     expect(bia).toMatchObject({ tem_produto: false, ja_aluno: false });
     expect(bia.extras.academico).toBe(true);
     expect(r.resumo).toMatchObject({ tipo: "lista", novos: 0, atualizados: 2 });
+  });
+});
+
+describe("lead score de 04/12/2026", () => {
+  const nota = (over: Record<string, unknown>) => aplicarFormulario([], [form(over)]).linhas[0];
+
+  it("periodontista que fatura até R$ 7.500 não ganha ponto de faturamento; outras áreas ganham 5", () => {
+    const perio = nota({ faturamento: "De R$ 5.001 a R$ 7.500" });
+    const clinico = nota({ faturamento: "De R$ 5.001 a R$ 7.500", area_atuacao: "Clínico" });
+    expect(perio.extras.pts).toMatchObject({ perfil: expect.arrayContaining([["Faturamento", 0], ["Capacidade de pagamento", 0]]) });
+    expect(clinico.perfil! - perio.perfil!).toBe(5);
+  });
+
+  it("estudante ou desempregada fica com no máximo 20", () => {
+    expect(nota({ tempo_formado: "Estudante" }).nota).toBe(20);
+    expect(nota({ faturamento: "Estou desempregado(a) no momento." }).nota).toBe(20);
+  });
+
+  it("resposta curta não pontua e insegurança soma com adesão até 15", () => {
+    const curta = nota({ barreira: "nada", mais_confuso: "." });
+    expect(curta.comprometimento).toBe(0);
+    const ambas = nota({ barreira: "Não sei se vou conseguir tratar com segurança", mais_confuso: "A adesão do paciente à manutenção" });
+    expect(ambas.extras.pts).toMatchObject({ comp: [["Respostas abertas completas", 20], ["Dor certa nas respostas", 15]] });
+  });
+
+  it("classes por posição, sem AA, cada uma com o tipo de venda", () => {
+    const linhas = Array.from({ length: 20 }, (_, k) =>
+      form({ email: `p${k}@x.com`, nome: `P${String(k).padStart(2, "0")}`, ja_aluno: "Sim", idade: k < 10 ? "46 - 50 anos" : "25 - 35 anos" })
+    );
+    const base = aplicarFormulario([], linhas).linhas;
+    expect(base.some((r) => r.classe === "AA")).toBe(false);
+    const c = base.find((r) => r.classe === "C")!;
+    expect(c.extras.venda_recomendada).toBe("Entrada baixa no cartão + restante parcelado na recorrência");
+    expect(base.filter((r) => r.classe === "A")).toHaveLength(3);
   });
 });
