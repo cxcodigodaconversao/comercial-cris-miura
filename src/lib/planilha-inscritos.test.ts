@@ -163,9 +163,9 @@ describe("formulário de inscrição", () => {
     ]);
     expect(r.resumo).toMatchObject({ tipo: "formulario", novos: 2, ignoradas: 1, comNota: 1 });
     const ana = r.linhas.find((x) => x.email === "ana@x.com")!;
-    // Regra de 04/12/2026 · perfil: idade 20 + faturamento 20 + capacidade 15 + não aluna 5 = 60
-    // respostas: completas (60+ letras) 20 + dor "cobrar" 10 = 30 · nota 90
-    expect(ana).toMatchObject({ perfil: 60, comprometimento: 30, nota: 90, classe: "A", whatsapp: "5534981112222" });
+    // Quantitativo: idade 20 + faturamento 20 + capacidade 15 + tempo de formado 15 + não aluna 5 = 75
+    // Qualitativo: completas (60+ letras) 20 + dor "cobrar" 10 = 30 · nota 75/80·70 + 30/35·30 = 91,3
+    expect(ana).toMatchObject({ perfil: 75, comprometimento: 30, nota: 91.3, classe: "A", whatsapp: "5534981112222" });
     expect(ana.extras.venda_recomendada).toBe("Valor integral");
     expect(ana.extras).toMatchObject({ rubrica: "completa", form_enviado: "11/11 17:00", instagram: "ana" });
     expect(r.linhas.find((x) => x.email === "b@x.com")!.classe).toBe("X");
@@ -182,7 +182,7 @@ describe("formulário de inscrição", () => {
     ]);
     const ana = c.linhas[0];
     // Aluna: 10 pontos em vez de 5, e não existe mais AA.
-    expect(ana).toMatchObject({ d1: true, perfil: 65, classe: "A" });
+    expect(ana).toMatchObject({ d1: true, perfil: 80, classe: "A" });
   });
 });
 
@@ -199,7 +199,7 @@ describe("lista do credenciamento (programas do aluno)", () => {
       [{ email: "b@x.com" }]
     );
     const ana = r.linhas.find((x) => x.email === "ana@x.com")!;
-    expect(ana).toMatchObject({ tem_produto: true, produtos: "Curso MDSD Online", ja_aluno: true, perfil: 65, classe: "A" });
+    expect(ana).toMatchObject({ tem_produto: true, produtos: "Curso MDSD Online", ja_aluno: true, perfil: 80, classe: "A" });
     const bia = r.linhas.find((x) => x.email === "b@x.com")!;
     expect(bia).toMatchObject({ tem_produto: false, ja_aluno: false });
     expect(bia.extras.academico).toBe(true);
