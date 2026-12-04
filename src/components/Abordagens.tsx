@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { Sparkles, Trash2 } from "lucide-react";
 import { supabase } from "@/lib/supabase/cliente";
 import { SELECT_ABORDAGEM, SELECT_INSCRITO } from "@/lib/consultas";
 import type { Inscrito } from "@/lib/analise";
@@ -72,7 +72,7 @@ const dataHora = (iso: string) =>
  * visita; quem quiser a versão com as conversas novas gera de novo.
  */
 export function Abordagens({ evento, perfil }: { evento: Evento; perfil: Usuario }) {
-  const { toast } = useFeedback();
+  const { toast, confirmar } = useFeedback();
   const [abordagens, setAbordagens] = useState<Abordagem[] | null>(null);
   const [inscritos, setInscritos] = useState<Inscrito[]>([]);
   const [analise, setAnalise] = useState<AnaliseDasAbordagens | null>(null);
@@ -84,7 +84,11 @@ export function Abordagens({ evento, perfil }: { evento: Evento; perfil: Usuario
   const [termo, setTermo] = useState("");
   const [mentoria, setMentoria] = useState("");
   const [mentoriaAberta, setMentoriaAberta] = useState(false);
+  /** Comentários apagados nesta visita: a análise salva ainda os considera. */
+  const [excluidos, setExcluidos] = useState(0);
   const podeGerar = perfil.papel !== "promotor";
+  // Só admin apaga; a política `abordagens_exclusao` do banco já permite.
+  const podeExcluir = perfil.papel === "admin";
 
   useEffect(() => {
     let vivo = true;
@@ -92,6 +96,7 @@ export function Abordagens({ evento, perfil }: { evento: Evento; perfil: Usuario
     setAnalise(lerAnaliseSalva(evento.id));
     setErro(null);
     setQuem("");
+    setExcluidos(0);
     setMentoria(lerMentoriaSalva(evento.id));
     (async () => {
       try {
@@ -165,6 +170,31 @@ export function Abordagens({ evento, perfil }: { evento: Evento; perfil: Usuario
     }
   }
 
+  /** Comentário lançado na pessoa errada: sai da lista, da contagem e da próxima análise. */
+  async function excluir(id: string, porNome: string, lead: string) {
+    const ok = await confirmar({
+      titulo: "Excluir este comentário?",
+      descricao: (
+        <>
+          O comentário de <strong>{porNome || "(sem nome)"}</strong> sobre <strong>{lead}</strong> sai da
+          contagem de abordagens e da análise da IA. Depois de excluir, toque em Atualizar na análise. A ação
+          não pode ser desfeita.
+        </>
+      ),
+      confirmar: "Excluir",
+      perigo: true,
+    });
+    if (!ok) return;
+    const { data, error } = await supabase.from("abordagens").delete().eq("id", id).select("id");
+    if (error || !data?.length) {
+      toast("erro", "Não foi possível excluir o comentário.", error?.message ?? "Sem permissão para excluir.");
+      return;
+    }
+    setAbordagens((lista) => (lista ?? []).filter((a) => a.id !== id));
+    setExcluidos((n) => n + 1);
+    toast("sucesso", "Comentário excluído.");
+  }
+
   if (abordagens === null) return <Empty>Carregando abordagens…</Empty>;
   if (!abordagens.length) {
     return (
@@ -177,6 +207,7 @@ export function Abordagens({ evento, perfil }: { evento: Evento; perfil: Usuario
 
   const repetidas = leadsComMaisDeUmCloser(conversas);
   const novos = analise ? comentariosComTexto - analise.comentarios : 0;
+  const desatualizada = Boolean(analise) && (excluidos > 0 || novos < 0);
 
   return (
     <div>
@@ -219,6 +250,12 @@ export function Abordagens({ evento, perfil }: { evento: Evento; perfil: Usuario
             <p className="mt-3 rounded-md bg-warning-weak px-2.5 py-2 text-xs text-warning">
               {novos} comentário{novos === 1 ? "" : "s"} novo{novos === 1 ? "" : "s"} desde esta análise. Toque em
               Atualizar para incluir.
+            </p>
+          )}
+
+          {desatualizada && !gerando && (
+            <p className="mt-3 rounded-md bg-warning-weak px-2.5 py-2 text-xs text-warning">
+              Comentários foram excluídos depois desta análise. Toque em Atualizar para gerar sem eles.
             </p>
           )}
 
@@ -371,10 +408,23 @@ export function Abordagens({ evento, perfil }: { evento: Evento; perfil: Usuario
                 <div className="mt-1.5 space-y-1.5">
                   {c.registros.map((r) => (
                     <div key={r.id} className="border-l-2 border-accent/50 pl-2">
-                      <p className="text-xs text-muted-foreground">
-                        <span className="font-medium text-foreground">{r.porNome?.trim() || "(sem nome)"}</span>
-                        <span className="num"> · {dataHora(r.em)}</span>
-                      </p>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground">{r.porNome?.trim() || "(sem nome)"}</span>
+                          <span className="num"> · {dataHora(r.em)}</span>
+                        </p>
+                        {podeExcluir && (
+                          <Button
+                            variant="danger-outline"
+                            size="icon-sm"
+                            aria-label="Excluir comentário"
+                            title="Excluir comentário"
+                            onClick={() => excluir(r.id, r.porNome?.trim() ?? "", c.nome)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
                       <p className="whitespace-pre-wrap text-sm">{r.observacao || "(sem texto)"}</p>
                     </div>
                   ))}

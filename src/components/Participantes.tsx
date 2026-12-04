@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Instagram, MessageCircle, Search, Send } from "lucide-react";
+import { ArrowLeft, Instagram, MessageCircle, Search, Send, Trash2 } from "lucide-react";
 import { supabase } from "@/lib/supabase/cliente";
 import { SELECT_ABORDAGEM, SELECT_INSCRITO } from "@/lib/consultas";
 import { fmtVal } from "@/lib/config";
@@ -57,7 +57,7 @@ import { useFeedback } from "./ui/feedback";
  * banco a cada tecla deixaria a digitação travada no celular do salão.
  */
 export function Participantes({ evento, vendas, perfil }: { evento: Evento; vendas: Venda[]; perfil: Usuario }) {
-  const { toast } = useFeedback();
+  const { toast, confirmar } = useFeedback();
   const [inscritos, setInscritos] = useState<Inscrito[] | null>(null);
   const [termo, setTermo] = useState("");
   const [presenca, setPresenca] = useState<FiltroPresenca>("todos");
@@ -252,6 +252,33 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
 
   /** Contadores dos chips: presentes vêm do painel importado, não do app. */
   const resumo = useMemo(() => (inscritos ? resumoPresenca(inscritos) : null), [inscritos]);
+  /**
+   * Só admin apaga (a política `abordagens_exclusao` do banco já permite).
+   * Serve para o comentário lançado na pessoa errada: sai da ficha, da
+   * contagem por closer e da próxima análise da IA.
+   */
+  async function excluirAbordagem(a: Abordagem) {
+    const ok = await confirmar({
+      titulo: "Excluir este comentário?",
+      descricao: (
+        <>
+          O comentário de <strong>{a.porNome}</strong> sai da ficha, da contagem de abordagens e da análise da
+          IA (na próxima vez que ela for gerada). A ação não pode ser desfeita.
+        </>
+      ),
+      confirmar: "Excluir",
+      perigo: true,
+    });
+    if (!ok) return;
+    const { data, error } = await supabase.from("abordagens").delete().eq("id", a.id).select("id");
+    if (error || !data?.length) {
+      toast("erro", "Não foi possível excluir o comentário.", error?.message ?? "Sem permissão para excluir.");
+      return;
+    }
+    setAbordagens((lista) => lista.filter((x) => x.id !== a.id));
+    toast("sucesso", "Comentário excluído.");
+  }
+
   const filtrando = Boolean(termo) || presenca !== "todos" || aluno !== "todos" || dia !== "todos" || classes.size > 0 || closer !== "todos";
 
   if (inscritos === null) return <Empty>Carregando…</Empty>;
@@ -266,6 +293,7 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
         vendas={compradores.get(aberto.email) ?? []}
         abordagens={porEmail.get(aberto.email) ?? []}
         onRegistrar={(obs) => registrarAbordagem(aberto.email, obs)}
+        onExcluir={perfil.papel === "admin" ? excluirAbordagem : undefined}
         opcoesCloser={opcoesCloser}
         podeDefinirCloser={perfil.papel !== "promotor"}
         onDefinirCloser={(nome) => definirCloser(aberto.email, nome)}
@@ -527,6 +555,7 @@ function Ficha({
   vendas,
   abordagens,
   onRegistrar,
+  onExcluir,
   opcoesCloser,
   podeDefinirCloser,
   onDefinirCloser,
@@ -536,6 +565,8 @@ function Ficha({
   vendas: Venda[];
   abordagens: Abordagem[];
   onRegistrar: (observacao: string) => Promise<boolean>;
+  /** Só vem para admin. */
+  onExcluir?: (a: Abordagem) => void;
   opcoesCloser: string[];
   podeDefinirCloser: boolean;
   onDefinirCloser: (nome: string) => Promise<boolean>;
@@ -663,11 +694,24 @@ function Ficha({
             <div className="mt-4 space-y-3 border-t border-border pt-3">
               {abordagens.map((a) => (
                 <div key={a.id}>
-                  <p className="text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground">{a.porNome}</span>
-                    {" · "}
-                    {new Date(a.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
-                  </p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">{a.porNome}</span>
+                      {" · "}
+                      {new Date(a.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
+                    </p>
+                    {onExcluir && (
+                      <Button
+                        variant="danger-outline"
+                        size="icon-sm"
+                        aria-label="Excluir comentário"
+                        title="Excluir comentário"
+                        onClick={() => onExcluir(a)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
                   <p className="mt-0.5 whitespace-pre-wrap text-sm">{a.observacao}</p>
                 </div>
               ))}
