@@ -54,7 +54,7 @@ export type LinhaBase = {
   extras: Record<string, unknown>;
 };
 
-export type TipoPlanilha = "credenciamento" | "clint";
+export type TipoPlanilha = "credenciamento" | "clint" | "formulario";
 
 export type ResumoPlanilha = {
   tipo: TipoPlanilha;
@@ -138,6 +138,9 @@ export function linhaVazia(email: string, nome: string | null): LinhaBase {
 
 export function detectarPlanilha(cabecalhos: string[]): TipoPlanilha | null {
   const tem = (c: string) => cabecalhos.some((h) => h.trim().toLowerCase() === c.toLowerCase());
+  // Respostas do formulário de inscrição da página (export do Google Sheets
+  // da landing: enviado_em, status, email, faturamento, sentimento_prevencao…).
+  if (tem("email") && tem("sentimento_prevencao") && tem("faturamento")) return "formulario";
   if (tem("Email") && tem("Check-in feito?")) return "credenciamento";
   if (tem("E-mail") && (tem("Quem confirmou") || tem("Status no formulário"))) return "clint";
   return null;
@@ -287,7 +290,8 @@ export function aplicarCredenciamento(
   const saida = [...porEmail.values()];
   // Categoria (aluno) entra na nota: se a base já tem as respostas do Clint
   // e usa esta rubrica, a nota e a classe são refeitas.
-  if (!usaRubricaCompleta(saida) && saida.some((r) => r.extras.form_status)) pontuarBase(saida);
+  if (temRubricaCompletaDoFormulario(saida)) pontuarBaseCompleta(saida);
+  else if (!usaRubricaCompleta(saida) && saida.some((r) => r.extras.form_status)) pontuarBase(saida);
   return {
     linhas: saida,
     resumo: resumir("credenciamento", linhas.length, saida, novos, atualizados, ignoradas, dias),
@@ -370,6 +374,229 @@ export function aplicarClint(
   return { linhas: saida, resumo: resumir("clint", linhas.length, saida, novos, atualizados, ignoradas, []) };
 }
 
+// ── Formulário de inscrição (rubrica completa) ──────────────────────────
+
+/** ISO em UTC → "dd/mm hh:mm" no horário de Brasília (UTC−3). */
+function dataBrasilia(v: unknown): string | null {
+  const s = txt(v);
+  if (!s) return null;
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  const b = new Date(d.getTime() - 3 * 3600000);
+  return `${dois(b.getUTCDate())}/${dois(b.getUTCMonth() + 1)} ${dois(b.getUTCHours())}:${dois(b.getUTCMinutes())}`;
+}
+
+/** Linhas de teste da equipe ("APAGAR Teste Funil …") não entram na base. */
+const ehTeste = (nome: string | null) => /^\s*apagar\b/i.test(nome ?? "");
+
+/**
+ * Respostas do formulário de inscrição (a planilha que a página de inscrição
+ * grava: uma linha por inscrito, colunas em minúsculas). Traz TODAS as
+ * perguntas da rubrica de 28/08/2026, então a nota sai completa, igual à do
+ * painel IDSD RJ, e a base fica marcada como `rubrica: "completa"`.
+ *
+ * Mescla por e-mail (ou telefone) como as outras planilhas: presença e closer
+ * já registrados continuam valendo.
+ */
+export function aplicarFormulario(
+  base: LinhaBase[],
+  linhas: LinhaPlanilha[]
+): { linhas: LinhaBase[]; resumo: ResumoPlanilha } {
+  const saida = base.map((r) => ({ ...r, extras: { ...r.extras } }));
+  const porEmail = new Map(saida.map((r) => [r.email, r]));
+  const porTel = new Map<string, LinhaBase>();
+  for (const r of saida) {
+    const k = chaveTel(r.whatsapp);
+    if (k && !porTel.has(k)) porTel.set(k, r);
+  }
+
+  // Mesmo e-mail enviado mais de uma vez: vale o envio com respostas mais recente.
+  let ignoradas = 0;
+  const escolhidas = new Map<string, LinhaPlanilha>();
+  const peso = (x: LinhaPlanilha) => (txt(x.faturamento) || txt(x.compromisso) ? "1" : "0") + (txt(x.enviado_em) ?? "");
+  for (const x of linhas) {
+    const email = normalizarEmail(txt(x.email));
+    if (!email || !email.includes("@") || ehTeste(txt(x.nome))) {
+      ignoradas++;
+      continue;
+    }
+    const atual = escolhidas.get(email);
+    if (!atual || peso(x) >= peso(atual)) escolhidas.set(email, x);
+  }
+
+  let novos = 0;
+  let atualizados = 0;
+  const usados = new Set<LinhaBase>();
+  for (const [email, x] of escolhidas) {
+    let r = porEmail.get(email);
+    let como = "e-mail";
+    if (!r || usados.has(r)) {
+      const k = chaveTel(x.telefone);
+      const t = k ? porTel.get(k) : undefined;
+      r = t && !usados.has(t) && !porEmail.has(email) ? t : undefined;
+      como = "telefone";
+    }
+    if (!r) {
+      r = linhaVazia(email, txt(x.nome));
+      saida.push(r);
+      porEmail.set(email, r);
+      como = "formulário";
+      novos++;
+    } else atualizados++;
+    usados.add(r);
+
+    const e = r.extras;
+    const nome = txt(x.nome);
+    if (nome && (r.nome === r.email || !r.nome)) r.nome = nome;
+    const tel = txt(x.telefone);
+    if (tel) {
+      if (!r.whatsapp) r.whatsapp = whatsappDe(tel);
+      if (!e.telefone) e.telefone = tel;
+    }
+    const area = txt(x.area_atuacao);
+    const aluno = txt(x.ja_aluno);
+    Object.assign(e, {
+      rubrica: "completa",
+      form_match: e.form_match && e.form_match !== "formulário" ? e.form_match : como,
+      form_status: txt(x.status),
+      form_enviado: dataBrasilia(x.enviado_em),
+      cro: txt(x.cro) ?? e.cro ?? null,
+      instagram_raw: txt(x.instagram) ?? e.instagram_raw ?? null,
+      instagram: instagramValido(x.instagram) ?? e.instagram ?? null,
+      genero: txt(x.genero) ?? e.genero ?? null,
+      confirmacao: txt(x.confirmacao),
+      pretende_participar: txt(x.pretende_participar),
+      necessidade_acesso: txt(x.necessidade_acesso),
+      necessidade_descricao: txt(x.necessidade_descricao),
+      sentimento_prevencao: txt(x.sentimento_prevencao),
+      barreira: txt(x.barreira),
+      mais_confuso: txt(x.mais_confuso),
+      compromisso: txt(x.compromisso),
+      acompanhante: txt(x.acompanhante),
+      nome_acompanhante: txt(x.acompanhante_nome),
+      telefone_acompanhante: txt(x.acompanhante_telefone),
+      qual_curso: txt(x.qual_curso),
+      comentario: txt(x.comentario),
+      confirmado_por: txt(x.confirmado_por),
+      utm_source: txt(x.utm_source),
+      utm_medium: txt(x.utm_medium),
+      utm_campaign: txt(x.utm_campaign),
+      utm_content: txt(x.utm_content),
+      utm_term: txt(x.utm_term),
+    });
+    if (area) e.area = area;
+    else if (!e.area) e.area = "Não informado";
+    r.faturamento = txt(x.faturamento) ?? r.faturamento;
+    r.idade = txt(x.idade) ?? r.idade;
+    r.tempo_formado = txt(x.tempo_formado) ?? r.tempo_formado;
+    r.area_atuacao = area ?? r.area_atuacao;
+    if (aluno) {
+      e.ja_aluno_resposta = aluno;
+      r.ja_aluno = aluno === "Sim" || e.categoria === "Aluno";
+    }
+    if (txt(x.ligou) === "Sim") r.ligou = true;
+    r.resultado_ligacao = txt(x.resultado_ligacao) ?? r.resultado_ligacao;
+    r.contato_confirmou = txt(x.contato_confirmou) ?? r.contato_confirmou;
+    for (const k of Object.keys(e)) if (e[k] === null) delete e[k];
+  }
+
+  pontuarBaseCompleta(saida);
+  return { linhas: saida, resumo: resumir("formulario", linhas.length, saida, novos, atualizados, ignoradas, []) };
+}
+
+const PTS_IDADE: Record<string, number> = {
+  "Acima de 61 anos": 10,
+  "56 - 60 anos": 10,
+  "51 - 55 anos": 10,
+  "46 - 50 anos": 9,
+  "41 - 45 anos": 7,
+  "36 - 40 anos": 5,
+  "25 - 35 anos": 3,
+};
+const PTS_PREVENCAO: Record<string, number> = {
+  "Sinto que posso melhorar": 5,
+  "Sinto que o paciente não valoriza": 4,
+  Insatisfeita: 4,
+  Satisfeita: 2,
+  "Não quero trabalhar com prevenção": -10,
+};
+
+/** Base cuja nota vem do formulário de inscrição (rubrica completa). */
+export const temRubricaCompletaDoFormulario = (base: LinhaBase[]) => base.some((r) => r.extras.rubrica === "completa");
+
+/**
+ * Rubrica completa de 28/08/2026, a mesma do painel IDSD RJ (conferida
+ * linha a linha contra o painel de outubro). Altera a linha.
+ *   Perfil (máx. 88): faturamento 25, tempo de formado 20, já é aluno 18/10,
+ *     idade 10, área 10, prevenção 5.
+ *   Comprometimento (máx. 100): cadeira 40/5, pretende participar 15,
+ *     acompanhante 15/8, respostas abertas 20/8, contato completo 10.
+ */
+export function pontuarCompleto(r: LinhaBase): void {
+  const e = r.extras;
+  const area = typeof e.area === "string" && e.area !== "Não informado" ? e.area : null;
+  const s = (k: string) => (typeof e[k] === "string" ? (e[k] as string).trim() : "");
+  const perfil: [string, number][] = [
+    ["Faturamento", PTS_FATURAMENTO[r.faturamento ?? ""] ?? 0],
+    ["Tempo de formado", PTS_TEMPO[r.tempo_formado ?? ""] ?? 0],
+    ["Já é aluno", ehAlunoCompleto(r) ? 18 : 10],
+    ["Idade", PTS_IDADE[r.idade ?? ""] ?? 0],
+    ["Área", area ? (PTS_AREA[area] ?? 3) : 0],
+    ["Prevenção", PTS_PREVENCAO[s("sentimento_prevencao")] ?? 0],
+  ];
+  const abertas = s("barreira").length >= 25 && s("mais_confuso").length >= 25;
+  const comp: [string, number][] = [
+    ["Cadeira", s("compromisso").startsWith("Confirmo") ? 40 : 5],
+    ["Pretende participar", s("pretende_participar") === "Sim" ? 15 : 0],
+    ["Acompanhante", s("acompanhante") === "Sim, vou levar" ? 15 : s("acompanhante") ? 8 : 0],
+    ["Respostas abertas", abertas ? 20 : s("barreira") || s("mais_confuso") ? 8 : 0],
+    // O painel RJ conta o Instagram respondido, mesmo fora do formato @perfil.
+    ["Contato completo", (e.instagram || s("instagram_raw") ? 5 : 0) + (e.cro ? 5 : 0)],
+  ];
+  const soma = (l: [string, number][]) => l.reduce((t, [, v]) => t + v, 0);
+  const p = soma(perfil);
+  const c = soma(comp);
+  r.perfil = p;
+  r.comprometimento = c;
+  r.nota = Math.round(7 * p + 3 * c) / 10;
+  r.tipo = p >= 60 ? (c >= 60 ? "completo" : "garantir presença") : c >= 60 ? "confirmado, perfil menor" : "frio nos dois";
+  e.pts = { perfil, comp };
+  e.form = true;
+  delete e.x_motivo;
+}
+
+const ehAlunoCompleto = (r: LinhaBase) =>
+  r.extras.categoria === "Aluno" || r.extras.ja_aluno_resposta === "Sim" || r.ja_aluno === true;
+
+/** Igual a `pontuarBase`, com a rubrica completa. Sem respostas = X. */
+export function pontuarBaseCompleta(base: LinhaBase[]): void {
+  const comNota = base.filter(temRespostas);
+  for (const r of comNota) pontuarCompleto(r);
+  for (const r of base) {
+    if (temRespostas(r)) continue;
+    r.classe = "X";
+    r.nota = r.perfil = r.comprometimento = null;
+    r.tipo = null;
+    r.extras.form = false;
+    delete r.extras.pts;
+    delete r.extras.rank;
+    r.extras.x_motivo = r.extras.form_status
+      ? "não respondeu o perfil no formulário"
+      : "não está no formulário de inscrição";
+  }
+  ranquear(comNota, ehAlunoCompleto);
+}
+
+function ranquear(comNota: LinhaBase[], ehAluno: (r: LinhaBase) => boolean): void {
+  comNota.sort((a, b) => b.nota! - a.nota! || b.perfil! - a.perfil! || (a.nome < b.nome ? -1 : a.nome > b.nome ? 1 : 0));
+  const n = comNota.length;
+  comNota.forEach((r, i) => {
+    const q = i / n;
+    r.classe = q < 0.15 ? (ehAluno(r) ? "AA" : "A") : q < 0.3 ? "B" : q < 0.5 ? "C" : q < 0.7 ? "D" : q < 0.9 ? "E" : "F";
+    r.extras.rank = i + 1;
+  });
+}
+
 // ── Nota e classe ───────────────────────────────────────────────────────
 
 const PTS_FATURAMENTO: Record<string, number> = {
@@ -446,13 +673,7 @@ export function pontuarBase(base: LinhaBase[]): void {
       ? "confirmou no Clint sem responder o perfil"
       : "não está na lista de confirmados do Clint";
   }
-  comNota.sort((a, b) => b.nota! - a.nota! || b.perfil! - a.perfil! || (a.nome < b.nome ? -1 : a.nome > b.nome ? 1 : 0));
-  const n = comNota.length;
-  comNota.forEach((r, i) => {
-    const q = i / n;
-    r.classe = q < 0.15 ? (ehAlunoBase(r) ? "AA" : "A") : q < 0.3 ? "B" : q < 0.5 ? "C" : q < 0.7 ? "D" : q < 0.9 ? "E" : "F";
-    r.extras.rank = i + 1;
-  });
+  ranquear(comNota, ehAlunoBase);
 }
 
 function resumir(

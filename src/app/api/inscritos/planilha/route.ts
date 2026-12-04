@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
   aplicarClint,
   aplicarCredenciamento,
+  aplicarFormulario,
   detectarPlanilha,
   usaRubricaCompleta,
   type LinhaBase,
@@ -22,7 +23,8 @@ const COLUNAS =
 
 /**
  * POST /api/inscritos/planilha — atualiza a base de inscritos do evento a
- * partir de uma planilha .xlsx (credenciamento ou confirmados do Clint),
+ * partir de uma planilha .xlsx (formulário de inscrição, credenciamento ou
+ * confirmados do Clint),
  * sem precisar gerar o HTML do painel.
  *
  * Ao contrário de /api/inscritos/importar, NÃO substitui a base: mescla por
@@ -65,7 +67,7 @@ export async function POST(req: NextRequest) {
     if (!tipo) {
       throw new ErroApi(
         422,
-        "Não reconheci esta planilha. Aceito o export de participantes do credenciamento (colunas Email e Check-in feito?) ou a planilha de confirmados do Clint (colunas E-mail e Quem confirmou)."
+        "Não reconheci esta planilha. Aceito as respostas do formulário de inscrição (colunas email, faturamento e sentimento_prevencao), o export de participantes do credenciamento (colunas Email e Check-in feito?) ou a planilha de confirmados do Clint (colunas E-mail e Quem confirmou)."
       );
     }
 
@@ -108,13 +110,14 @@ export async function POST(req: NextRequest) {
     if (tipo === "clint" && usaRubricaCompleta(base)) {
       throw new ErroApi(
         409,
-        "A base deste evento veio de um painel com a pontuação completa (idade, prevenção, respostas abertas). A planilha do Clint não tem esses dados e rebaixaria as notas. Atualize este evento pelo HTML do painel."
+        "A base deste evento já tem a pontuação completa (idade, prevenção, respostas abertas). A planilha do Clint não tem esses dados e rebaixaria as notas. Atualize este evento pelas respostas do formulário de inscrição ou pelo HTML do painel."
       );
     }
 
     let removidos: string[] = [];
     let resultado: ReturnType<typeof aplicarClint>;
     if (tipo === "clint") resultado = aplicarClint(base, linhas);
+    else if (tipo === "formulario") resultado = aplicarFormulario(base, linhas);
     else {
       const r = aplicarCredenciamento(base, linhas);
       resultado = r;

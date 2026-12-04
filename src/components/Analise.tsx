@@ -69,7 +69,7 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
       if (!res.ok) throw new Error(corpo.error || `Erro ${res.status}.`);
       if (planilha) {
         const r = corpo.resumo as {
-          tipo: "credenciamento" | "clint";
+          tipo: "credenciamento" | "clint" | "formulario";
           total: number;
           novos: number;
           atualizados: number;
@@ -79,7 +79,11 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
         };
         toast(
           "sucesso",
-          r.tipo === "clint" ? "Planilha de confirmados (Clint) aplicada." : "Planilha do credenciamento aplicada.",
+          r.tipo === "clint"
+            ? "Planilha de confirmados (Clint) aplicada."
+            : r.tipo === "formulario"
+              ? "Respostas do formulário de inscrição aplicadas."
+              : "Planilha do credenciamento aplicada.",
           `${r.atualizados} atualizados, ${r.novos} novos. Base: ${r.total} inscritos, ${r.presentes} presentes, ${r.comNota} com nota.` +
             (r.ignoradas ? ` ${r.ignoradas} linha(s) sem e-mail ignorada(s).` : "")
         );
@@ -281,6 +285,10 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
             do painel. Os números acima recalculam sozinhos.
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted">
+            <li>
+              <span className="font-medium">Respostas do formulário de inscrição</span> (planilha da página): traz
+              todas as respostas e calcula nota e classe com a pontuação completa.
+            </li>
             <li>
               <span className="font-medium">Planilha do credenciamento</span> (export de participantes): atualiza a
               presença de cada dia e inclui quem se inscreveu na porta.

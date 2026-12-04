@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   aplicarClint,
   aplicarCredenciamento,
+  aplicarFormulario,
   detectarPlanilha,
   diasDaPlanilha,
   instagramValido,
@@ -40,6 +41,7 @@ describe("detectarPlanilha", () => {
   it("reconhece pelas colunas", () => {
     expect(detectarPlanilha(["Nome completo", "Email", "Check-in feito?"])).toBe("credenciamento");
     expect(detectarPlanilha(["Nome", "E-mail", "Quem confirmou"])).toBe("clint");
+    expect(detectarPlanilha(["enviado_em", "email", "faturamento", "sentimento_prevencao"])).toBe("formulario");
     expect(detectarPlanilha(["Nome", "Telefone"])).toBeNull();
   });
 });
@@ -126,5 +128,56 @@ describe("instagramValido", () => {
     expect(instagramValido("atmnobre.com.br")).toBeNull();
     expect(instagramValido("Dra Ana")).toBeNull();
     expect(instagramValido("N")).toBeNull();
+  });
+});
+
+const form = (over: Record<string, unknown> = {}) => ({
+  enviado_em: "2026-11-11T20:00:00.000Z",
+  status: "Concluído",
+  nome: "Ana Souza",
+  email: "Ana@X.com",
+  telefone: 5534981112222,
+  cro: "CRO-MG 1",
+  pretende_participar: "Sim",
+  instagram: "@ana",
+  idade: "46 - 50 anos",
+  tempo_formado: "21 a 30 anos",
+  area_atuacao: "Periodontia",
+  ja_aluno: "Não",
+  faturamento: "Acima de R$ 40.000",
+  sentimento_prevencao: "Sinto que posso melhorar",
+  barreira: "Paciente não volta para a manutenção",
+  mais_confuso: "Como cobrar a terapia periodontal de suporte",
+  compromisso: "Confirmo. Estarei lá dias 4, 5 e 6 de dezembro de 2026 às 8h.",
+  acompanhante: "Vou sozinho",
+  ...over,
+});
+
+describe("formulário de inscrição", () => {
+  it("pontua com a rubrica completa, ignora teste e não duplica ao reimportar", () => {
+    const r = aplicarFormulario([], [
+      form(),
+      form({ email: "b@x.com", nome: "Bia", status: "Inscrito", faturamento: null, tempo_formado: null, area_atuacao: null, compromisso: null }),
+      form({ email: "t@x.com", nome: "APAGAR Teste Funil UDI" }),
+    ]);
+    expect(r.resumo).toMatchObject({ tipo: "formulario", novos: 2, ignoradas: 1, comNota: 1 });
+    const ana = r.linhas.find((x) => x.email === "ana@x.com")!;
+    // perfil 25+20+10+9+10+5 = 79 · comp 40+15+8+20+10 = 93 · nota 0,7·79 + 0,3·93
+    expect(ana).toMatchObject({ perfil: 79, comprometimento: 93, nota: 83.2, classe: "A", whatsapp: "5534981112222" });
+    expect(ana.extras).toMatchObject({ rubrica: "completa", form_enviado: "11/11 17:00", instagram: "ana" });
+    expect(r.linhas.find((x) => x.email === "b@x.com")!.classe).toBe("X");
+    expect(usaRubricaCompleta(r.linhas)).toBe(true);
+
+    const de_novo = aplicarFormulario(r.linhas, [form()]);
+    expect(de_novo.resumo).toMatchObject({ novos: 0, atualizados: 1, total: 2 });
+  });
+
+  it("credenciamento depois do formulário mantém a rubrica completa", () => {
+    const base = aplicarFormulario([], [form()]).linhas;
+    const c = aplicarCredenciamento(base, [
+      cred({ Categoria: "ALUNO", "Check-in feito?": "Sim", "Data e hora do check-in": "04/12/2026 08:00:00", "Atualizado em": "04/12/2026 08:00:00" }),
+    ]);
+    const ana = c.linhas[0];
+    expect(ana).toMatchObject({ d1: true, perfil: 87, classe: "AA" });
   });
 });
