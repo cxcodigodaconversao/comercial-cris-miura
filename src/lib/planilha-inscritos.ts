@@ -520,11 +520,12 @@ export const temRubricaCompletaDoFormulario = (base: LinhaBase[]) => base.some((
 //   D, E e F = 100% na recorrência · X = recorrência depois de conhecer o lead.
 // Nota de 0 a 100 em dois blocos, cada um levado a 0–100 e pesado:
 //   QUANTITATIVO (70%) — idade 20 · faturamento 20 · capacidade de pagamento
-//   15 (aluna ou fatura acima de R$ 20 mil) · tempo de formado 15 · já é
-//   aluna 10/5 → máx. 80, guardado em `perfil`.
+//   15 (fatura acima de R$ 20 mil) · tempo de formado 15 → máx. 70, guardado
+//   em `perfil`. Ser aluna NÃO pontua (decisão do Everton, 04/12): aparece na
+//   ficha, mas não muda a nota.
 //   QUALITATIVO/COMPORTAMENTAL (30%) — respostas abertas completas 20 · dor
 //   certa nas respostas 15 → máx. 35, guardado em `comprometimento`.
-//   nota = perfil/80·70 + comprometimento/35·30. Estudante ou desempregada
+//   nota = perfil/70·70 + comprometimento/35·30. Estudante ou desempregada
 //   fica com no máximo 20.
 // Periodontista declara o faturamento que já vem da perio: até R$ 7.500 vale 0.
 // Saíram: cadeira, acompanhante, área, prevenção, contato.
@@ -549,7 +550,7 @@ const PTS_TEMPO_FORMADO: Record<string, number> = {
 };
 const PESO_QUANTITATIVO = 70;
 const PESO_QUALITATIVO = 30;
-const MAX_QUANTITATIVO = 80;
+const MAX_QUANTITATIVO = 70;
 const MAX_QUALITATIVO = 35;
 const FAT_ALTO = new Set(["De R$ 20.001 a R$ 30.000", "De R$ 30.001 a R$ 40.000", "Acima de R$ 40.000"]);
 const FAT_MEDIO = new Set(["De R$ 7.501 a R$ 10.000", "De R$ 10.001 a R$ 20.000"]);
@@ -580,8 +581,6 @@ export function pontuarCompleto(r: LinhaBase): void {
   const e = r.extras;
   const s = (k: string) => (typeof e[k] === "string" ? (e[k] as string).trim() : "");
   const fat = r.faturamento ?? "";
-  const aluna = ehAlunoCompleto(r);
-  const respondeuAluno = aluna || Boolean(e.ja_aluno_resposta) || r.ja_aluno === false;
   const periodontista = (r.area_atuacao ?? (typeof e.area === "string" ? e.area : "")) === "Periodontia";
 
   const ptsFat = FAT_ALTO.has(fat) ? 20 : FAT_MEDIO.has(fat) ? 13 : FAT_BAIXO.has(fat) ? (periodontista ? 0 : 5) : 0;
@@ -592,9 +591,8 @@ export function pontuarCompleto(r: LinhaBase): void {
   const perfil: [string, number][] = [
     ["Idade", PTS_IDADE[r.idade ?? ""] ?? 0],
     ["Faturamento", ptsFat],
-    ["Capacidade de pagamento", aluna || FAT_ALTO.has(fat) ? 15 : 0],
+    ["Capacidade de pagamento", FAT_ALTO.has(fat) ? 15 : 0],
     ["Tempo de formado", PTS_TEMPO_FORMADO[r.tempo_formado ?? ""] ?? 0],
-    ["Já é aluna", aluna ? 10 : respondeuAluno ? 5 : 0],
   ];
   const comp: [string, number][] = [
     ["Respostas abertas completas", letras >= 60 ? 20 : letras >= 25 ? 12 : 0],
@@ -611,15 +609,12 @@ export function pontuarCompleto(r: LinhaBase): void {
   r.perfil = p;
   r.comprometimento = c;
   r.nota = nota;
-  r.tipo = p >= 55 ? (c >= 20 ? "completo" : "perfil forte, respostas fracas") : c >= 20 ? "respostas fortes, perfil menor" : "frio nos dois";
+  r.tipo = p >= 50 ? (c >= 20 ? "completo" : "perfil forte, respostas fracas") : c >= 20 ? "respostas fortes, perfil menor" : "frio nos dois";
   e.pts = { perfil, comp };
   e.rubrica_score = "2026-12-04";
   e.form = true;
   delete e.x_motivo;
 }
-
-const ehAlunoCompleto = (r: LinhaBase) =>
-  r.extras.categoria === "Aluno" || r.extras.ja_aluno_resposta === "Sim" || r.ja_aluno === true;
 
 /** Igual a `pontuarBase`, com a rubrica completa. Sem respostas = X. Sem AA. */
 export function pontuarBaseCompleta(base: LinhaBase[]): void {

@@ -163,9 +163,9 @@ describe("formulário de inscrição", () => {
     ]);
     expect(r.resumo).toMatchObject({ tipo: "formulario", novos: 2, ignoradas: 1, comNota: 1 });
     const ana = r.linhas.find((x) => x.email === "ana@x.com")!;
-    // Quantitativo: idade 20 + faturamento 20 + capacidade 15 + tempo de formado 15 + não aluna 5 = 75
-    // Qualitativo: completas (60+ letras) 20 + dor "cobrar" 10 = 30 · nota 75/80·70 + 30/35·30 = 91,3
-    expect(ana).toMatchObject({ perfil: 75, comprometimento: 30, nota: 91.3, classe: "A", whatsapp: "5534981112222" });
+    // Quantitativo: idade 20 + faturamento 20 + capacidade 15 + tempo de formado 15 = 70
+    // Qualitativo: completas (60+ letras) 20 + dor "cobrar" 10 = 30 · nota 70/70·70 + 30/35·30 = 95,7
+    expect(ana).toMatchObject({ perfil: 70, comprometimento: 30, nota: 95.7, classe: "A", whatsapp: "5534981112222" });
     expect(ana.extras.venda_recomendada).toBe("Valor integral");
     expect(ana.extras).toMatchObject({ rubrica: "completa", form_enviado: "11/11 17:00", instagram: "ana" });
     expect(r.linhas.find((x) => x.email === "b@x.com")!.classe).toBe("X");
@@ -181,8 +181,8 @@ describe("formulário de inscrição", () => {
       cred({ Categoria: "ALUNO", "Check-in feito?": "Sim", "Data e hora do check-in": "04/12/2026 08:00:00", "Atualizado em": "04/12/2026 08:00:00" }),
     ]);
     const ana = c.linhas[0];
-    // Aluna: 10 pontos em vez de 5, e não existe mais AA.
-    expect(ana).toMatchObject({ d1: true, perfil: 80, classe: "A" });
+    // Ser aluna não muda a nota, e não existe mais AA.
+    expect(ana).toMatchObject({ d1: true, perfil: 70, classe: "A" });
   });
 });
 
@@ -199,7 +199,7 @@ describe("lista do credenciamento (programas do aluno)", () => {
       [{ email: "b@x.com" }]
     );
     const ana = r.linhas.find((x) => x.email === "ana@x.com")!;
-    expect(ana).toMatchObject({ tem_produto: true, produtos: "Curso MDSD Online", ja_aluno: true, perfil: 80, classe: "A" });
+    expect(ana).toMatchObject({ tem_produto: true, produtos: "Curso MDSD Online", ja_aluno: true, perfil: 70, classe: "A" });
     const bia = r.linhas.find((x) => x.email === "b@x.com")!;
     expect(bia).toMatchObject({ tem_produto: false, ja_aluno: false });
     expect(bia.extras.academico).toBe(true);
@@ -214,6 +214,7 @@ describe("lead score de 04/12/2026", () => {
     const perio = nota({ faturamento: "De R$ 5.001 a R$ 7.500" });
     const clinico = nota({ faturamento: "De R$ 5.001 a R$ 7.500", area_atuacao: "Clínico" });
     expect(perio.extras.pts).toMatchObject({ perfil: expect.arrayContaining([["Faturamento", 0], ["Capacidade de pagamento", 0]]) });
+    expect(nota({ ja_aluno: "Sim" }).nota).toBe(nota({ ja_aluno: "Não" }).nota);
     expect(clinico.perfil! - perio.perfil!).toBe(5);
   });
 
