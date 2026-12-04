@@ -54,7 +54,7 @@ export type LinhaBase = {
   extras: Record<string, unknown>;
 };
 
-export type TipoPlanilha = "credenciamento" | "clint" | "formulario";
+export type TipoPlanilha = "credenciamento" | "clint" | "formulario" | "lista";
 
 export type ResumoPlanilha = {
   tipo: TipoPlanilha;
@@ -141,6 +141,9 @@ export function detectarPlanilha(cabecalhos: string[]): TipoPlanilha | null {
   // Respostas do formulário de inscrição da página (export do Google Sheets
   // da landing: enviado_em, status, email, faturamento, sentimento_prevencao…).
   if (tem("email") && tem("sentimento_prevencao") && tem("faturamento")) return "formulario";
+  // Lista do credenciamento montada a partir do formulário, com a categoria
+  // (aluno / essencial) e os programas que o aluno já comprou.
+  if (tem("email") && tem("Programas (aluno)") && !tem("Check-in feito?")) return "lista";
   if (tem("Email") && tem("Check-in feito?")) return "credenciamento";
   if (tem("E-mail") && (tem("Quem confirmou") || tem("Status no formulário"))) return "clint";
   return null;
@@ -494,6 +497,7 @@ export function aplicarFormulario(
       e.ja_aluno_resposta = aluno;
       r.ja_aluno = aluno === "Sim" || e.categoria === "Aluno";
     }
+    marcarProdutos(r, txt(x.qual_curso));
     if (txt(x.ligou) === "Sim") r.ligou = true;
     r.resultado_ligacao = txt(x.resultado_ligacao) ?? r.resultado_ligacao;
     r.contato_confirmou = txt(x.contato_confirmou) ?? r.contato_confirmou;
@@ -595,6 +599,91 @@ function ranquear(comNota: LinhaBase[], ehAluno: (r: LinhaBase) => boolean): voi
     r.classe = q < 0.15 ? (ehAluno(r) ? "AA" : "A") : q < 0.3 ? "B" : q < 0.5 ? "C" : q < 0.7 ? "D" : q < 0.9 ? "E" : "F";
     r.extras.rank = i + 1;
   });
+}
+
+// ── Lista do credenciamento (categoria e programas do aluno) ───────────
+
+/** Junta os programas que a pessoa já tem, sem repetir. */
+function marcarProdutos(r: LinhaBase, programas: string | null): void {
+  if (!programas) return;
+  const lista = new Set(
+    [...(r.produtos ?? "").split(/\s*,\s*/), ...programas.split(/\s*[,;/]\s*/)].map((p) => p.trim()).filter(Boolean)
+  );
+  r.produtos = [...lista].join(", ");
+  r.tem_produto = true;
+}
+
+/**
+ * Lista do credenciamento (colunas nome, email, telefone, cro, …, Categoria,
+ * Programas (aluno)). Marca quem é aluno e QUAL programa já comprou, para o
+ * closer ver na lista e na ficha. Quem estiver na aba de acadêmicos ganha o
+ * selo de acadêmico. Mescla por e-mail ou telefone; quem não existe na base
+ * entra sem nota.
+ */
+export function aplicarLista(
+  base: LinhaBase[],
+  linhas: LinhaPlanilha[],
+  academicos: LinhaPlanilha[] = []
+): { linhas: LinhaBase[]; resumo: ResumoPlanilha } {
+  const saida = base.map((r) => ({ ...r, extras: { ...r.extras } }));
+  const porEmail = new Map(saida.map((r) => [r.email, r]));
+  const porTel = new Map<string, LinhaBase>();
+  for (const r of saida) {
+    const k = chaveTel(r.whatsapp);
+    if (k && !porTel.has(k)) porTel.set(k, r);
+  }
+  const acad = new Set(academicos.map((x) => normalizarEmail(txt(x.email))).filter(Boolean));
+
+  let novos = 0;
+  let atualizados = 0;
+  let ignoradas = 0;
+  const vistos = new Set<LinhaBase>();
+  for (const x of linhas) {
+    const email = normalizarEmail(txt(x.email));
+    if (!email || !email.includes("@") || ehTeste(txt(x.nome))) {
+      ignoradas++;
+      continue;
+    }
+    let r = porEmail.get(email);
+    if (!r) {
+      const k = chaveTel(x.telefone);
+      const t = k ? porTel.get(k) : undefined;
+      if (t && !vistos.has(t)) r = t;
+    }
+    if (!r) {
+      r = linhaVazia(email, txt(x.nome));
+      r.extras.area = txt(x.area_atuacao) ?? "Não informado";
+      r.faturamento = txt(x.faturamento);
+      r.idade = txt(x.idade);
+      r.tempo_formado = txt(x.tempo_formado);
+      r.area_atuacao = txt(x.area_atuacao);
+      saida.push(r);
+      porEmail.set(email, r);
+      novos++;
+    } else if (!vistos.has(r)) atualizados++;
+    vistos.add(r);
+
+    const e = r.extras;
+    const tel = txt(x.telefone);
+    if (tel) {
+      if (!r.whatsapp) r.whatsapp = whatsappDe(tel);
+      if (!e.telefone) e.telefone = tel;
+    }
+    if (!e.cro && txt(x.cro)) e.cro = txt(x.cro);
+    const cat = (txt(x.Categoria) ?? txt(x.categoria) ?? "").toLowerCase();
+    if (cat) {
+      e.categoria = cat === "aluno" ? "Aluno" : "Essencial";
+      r.categoria_ticket = e.categoria as string;
+      if (cat === "aluno") r.ja_aluno = true;
+      else if (r.ja_aluno === null) r.ja_aluno = false;
+    }
+    marcarProdutos(r, txt(x["Programas (aluno)"]));
+    if (acad.has(email)) e.academico = true;
+  }
+
+  if (temRubricaCompletaDoFormulario(saida)) pontuarBaseCompleta(saida);
+  else if (!usaRubricaCompleta(saida) && saida.some((r) => r.extras.form_status)) pontuarBase(saida);
+  return { linhas: saida, resumo: resumir("lista", linhas.length, saida, novos, atualizados, ignoradas, []) };
 }
 
 // ── Nota e classe ───────────────────────────────────────────────────────

@@ -3,6 +3,7 @@ import {
   aplicarClint,
   aplicarCredenciamento,
   aplicarFormulario,
+  aplicarLista,
   detectarPlanilha,
   diasDaPlanilha,
   instagramValido,
@@ -179,5 +180,26 @@ describe("formulário de inscrição", () => {
     ]);
     const ana = c.linhas[0];
     expect(ana).toMatchObject({ d1: true, perfil: 87, classe: "AA" });
+  });
+});
+
+describe("lista do credenciamento (programas do aluno)", () => {
+  it("marca aluno, produto e acadêmico, e repontua com a rubrica completa", () => {
+    const base = aplicarFormulario([], [form(), form({ email: "b@x.com", nome: "Bia" })]).linhas;
+    expect(detectarPlanilha(["nome", "email", "Categoria", "Programas (aluno)"])).toBe("lista");
+    const r = aplicarLista(
+      base,
+      [
+        { nome: "Ana Souza", email: "ana@x.com", Categoria: "aluno", "Programas (aluno)": "Curso MDSD Online" },
+        { nome: "Bia", email: "b@x.com", Categoria: "Essencial", "Programas (aluno)": null },
+      ],
+      [{ email: "b@x.com" }]
+    );
+    const ana = r.linhas.find((x) => x.email === "ana@x.com")!;
+    expect(ana).toMatchObject({ tem_produto: true, produtos: "Curso MDSD Online", ja_aluno: true, perfil: 87, classe: "AA" });
+    const bia = r.linhas.find((x) => x.email === "b@x.com")!;
+    expect(bia).toMatchObject({ tem_produto: false, ja_aluno: false });
+    expect(bia.extras.academico).toBe(true);
+    expect(r.resumo).toMatchObject({ tipo: "lista", novos: 0, atualizados: 2 });
   });
 });

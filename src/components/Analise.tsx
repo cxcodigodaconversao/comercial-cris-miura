@@ -69,7 +69,7 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
       if (!res.ok) throw new Error(corpo.error || `Erro ${res.status}.`);
       if (planilha) {
         const r = corpo.resumo as {
-          tipo: "credenciamento" | "clint" | "formulario";
+          tipo: "credenciamento" | "clint" | "formulario" | "lista";
           total: number;
           novos: number;
           atualizados: number;
@@ -83,7 +83,9 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
             ? "Planilha de confirmados (Clint) aplicada."
             : r.tipo === "formulario"
               ? "Respostas do formulário de inscrição aplicadas."
-              : "Planilha do credenciamento aplicada.",
+              : r.tipo === "lista"
+                ? "Lista do credenciamento aplicada (alunos e produtos)."
+                : "Planilha do credenciamento aplicada.",
           `${r.atualizados} atualizados, ${r.novos} novos. Base: ${r.total} inscritos, ${r.presentes} presentes, ${r.comNota} com nota.` +
             (r.ignoradas ? ` ${r.ignoradas} linha(s) sem e-mail ignorada(s).` : "")
         );
@@ -288,6 +290,10 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
             <li>
               <span className="font-medium">Respostas do formulário de inscrição</span> (planilha da página): traz
               todas as respostas e calcula nota e classe com a pontuação completa.
+            </li>
+            <li>
+              <span className="font-medium">Lista do credenciamento com Programas (aluno)</span>: marca quem é aluno
+              e qual produto já tem.
             </li>
             <li>
               <span className="font-medium">Planilha do credenciamento</span> (export de participantes): atualiza a

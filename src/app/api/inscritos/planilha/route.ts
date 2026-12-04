@@ -6,6 +6,7 @@ import {
   aplicarClint,
   aplicarCredenciamento,
   aplicarFormulario,
+  aplicarLista,
   detectarPlanilha,
   usaRubricaCompleta,
   type LinhaBase,
@@ -20,6 +21,30 @@ const COLUNAS =
   "email, nome, whatsapp, classe, nota, perfil, comprometimento, tipo, ja_aluno, faturamento, idade, " +
   "tempo_formado, area_atuacao, categoria_ticket, tem_produto, produtos, checkin_feito, d1, d2, d3, ligou, " +
   "resultado_ligacao, contato_confirmou, extras";
+
+/** Linhas de uma aba como objetos cabeçalho → valor (pula linhas vazias). */
+function lerAba(aba: ExcelJS.Worksheet, cabecalhos: string[]): LinhaPlanilha[] {
+  const linhas: LinhaPlanilha[] = [];
+  aba.eachRow((linha, numero) => {
+    if (numero === 1) return;
+    const obj: LinhaPlanilha = {};
+    let temValor = false;
+    cabecalhos.forEach((cab, i) => {
+      if (!cab) return;
+      const v = linha.getCell(i + 1).value;
+      // E-mail pode vir como hyperlink e texto formatado como richText.
+      let valor: unknown = v;
+      if (v && typeof v === "object" && !(v instanceof Date)) {
+        const o = v as { text?: unknown; result?: unknown; richText?: { text: string }[] };
+        valor = o.richText ? o.richText.map((t) => t.text).join("") : (o.text ?? o.result ?? null);
+      }
+      if (valor !== null && valor !== undefined && valor !== "") temValor = true;
+      obj[cab] = valor;
+    });
+    if (temValor) linhas.push(obj);
+  });
+  return linhas;
+}
 
 /**
  * POST /api/inscritos/planilha — atualiza a base de inscritos do evento a
@@ -67,29 +92,11 @@ export async function POST(req: NextRequest) {
     if (!tipo) {
       throw new ErroApi(
         422,
-        "Não reconheci esta planilha. Aceito as respostas do formulário de inscrição (colunas email, faturamento e sentimento_prevencao), o export de participantes do credenciamento (colunas Email e Check-in feito?) ou a planilha de confirmados do Clint (colunas E-mail e Quem confirmou)."
+        "Não reconheci esta planilha. Aceito as respostas do formulário de inscrição (colunas email, faturamento e sentimento_prevencao), a lista do credenciamento com os programas do aluno (colunas email e Programas (aluno)), o export de participantes do credenciamento (colunas Email e Check-in feito?) ou a planilha de confirmados do Clint (colunas E-mail e Quem confirmou)."
       );
     }
 
-    const linhas: LinhaPlanilha[] = [];
-    aba.eachRow((linha, numero) => {
-      if (numero === 1) return;
-      const obj: LinhaPlanilha = {};
-      let temValor = false;
-      cabecalhos.forEach((cab, i) => {
-        if (!cab) return;
-        const v = linha.getCell(i + 1).value;
-        // E-mail pode vir como hyperlink e texto formatado como richText.
-        let valor: unknown = v;
-        if (v && typeof v === "object" && !(v instanceof Date)) {
-          const o = v as { text?: unknown; result?: unknown; richText?: { text: string }[] };
-          valor = o.richText ? o.richText.map((t) => t.text).join("") : (o.text ?? o.result ?? null);
-        }
-        if (valor !== null && valor !== undefined && valor !== "") temValor = true;
-        obj[cab] = valor;
-      });
-      if (temValor) linhas.push(obj);
-    });
+    const linhas = lerAba(aba, cabecalhos);
     if (!linhas.length) throw new ErroApi(400, "A planilha está vazia.");
 
     // ── Base atual ───────────────────────────────────────────────────
@@ -118,6 +125,19 @@ export async function POST(req: NextRequest) {
     let resultado: ReturnType<typeof aplicarClint>;
     if (tipo === "clint") resultado = aplicarClint(base, linhas);
     else if (tipo === "formulario") resultado = aplicarFormulario(base, linhas);
+    else if (tipo === "lista") {
+      // A aba de acadêmicos (se houver) só marca quem é estudante.
+      const abaAcad = wb.worksheets.find((w) => w !== aba && /acad/i.test(w.name));
+      let academicos: LinhaPlanilha[] = [];
+      if (abaAcad) {
+        const cab: string[] = [];
+        abaAcad.getRow(1).eachCell((celula, col) => {
+          cab[col - 1] = String(celula.value ?? "").trim();
+        });
+        academicos = lerAba(abaAcad, cab);
+      }
+      resultado = aplicarLista(base, linhas, academicos);
+    }
     else {
       const r = aplicarCredenciamento(base, linhas);
       resultado = r;
