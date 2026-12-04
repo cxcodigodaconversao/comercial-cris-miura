@@ -33,6 +33,19 @@ describe("insights do lead score", () => {
     expect(ins.frases.join(" ")).toContain("fora de ordem");
   });
 
+  it("recomenda pontuar mais o faturamento baixo (compra muito com nota baixa) e menos o alto", () => {
+    // A (faturamento alto) tem nota 80; D (baixo) nota 50; D compra 5× mais.
+    const comNotas = pessoas.map((p) => ({ ...p, inscrito: { ...p.inscrito, nota: p.inscrito.classe === "A" ? 80 : 50 } }));
+    const r = calcularInsights(comNotas).recomendacoes;
+    expect(r.pontuarMais.map((x) => x.valor)).toContain("Menos de R$ 5.000,01");
+    expect(r.pontuarMenos.map((x) => x.valor)).toContain("Acima de R$ 40.000");
+    expect(r.criteriosFortes).toContain("Faturamento");
+    expect(r.foraDoScore).toContain("Presença no evento");
+    const ins2 = calcularInsights(comNotas);
+    expect(ins2.emComum.find((c) => c.criterio === "Faturamento")!.valor).toBe("Menos de R$ 5.000,01");
+    expect(ins2.maioresColetas.pessoas).toBe(3);
+  });
+
   it("com poucos compradores avisa em vez de concluir", () => {
     const poucos = calcularInsights(pessoas.map((p, i) => ({ ...p, comprou: i === 0 })));
     expect(poucos.frases[0]).toContain("pouco para tirar conclusão");

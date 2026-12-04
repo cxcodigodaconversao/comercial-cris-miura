@@ -63,8 +63,59 @@ export type Insights = {
     tracos: { criterio: string; valor: string; pctCompradores: number; pctNaoCompradores: number }[];
   };
   classesAltasSemCompra: { inscritos: number; presentes: number };
+  /** Em cada pergunta, a resposta que mais aparece entre os compradores. */
+  emComum: EmComum[];
+  /** Os compradores que mais pagaram no evento, de qualquer classe. */
+  maioresColetas: {
+    pessoas: number;
+    corte: number; // coletado mínimo para entrar no grupo
+    coletado: number;
+    pctColetado: number;
+    porClasse: { classe: Classe; n: number }[];
+    tracos: { criterio: string; valor: string; pctCompradores: number; pctNaoCompradores: number }[];
+  };
+  recomendacoes: Recomendacoes;
   frases: string[];
 };
+
+export type EmComum = {
+  criterio: string;
+  valor: string;
+  pctCompradores: number;     // entre todos os compradores
+  pctTopColeta: number;       // entre os que mais coletaram
+  pctNaoCompradores: number;  // entre quem não comprou
+};
+
+export type Sinal = {
+  criterio: string;
+  valor: string;
+  inscritos: number;
+  conversao: number;
+  lift: number;
+  notaMedia: number;  // nota média que o score deu a quem respondeu isso
+  notaGeral: number;
+};
+
+export type Recomendacoes = {
+  /** Converte acima da média, mas o score dá nota igual ou abaixo da média (até +1 ponto). */
+  pontuarMais: Sinal[];
+  /** Converte abaixo da média, mas o score dá nota igual ou acima da média (até −1 ponto). */
+  pontuarMenos: Sinal[];
+  /** Respostas em que score e venda concordam (converte bem e tem nota alta). */
+  certos: Sinal[];
+  /** Perguntas do score que separam bem comprador de não comprador. */
+  criteriosFortes: string[];
+  /** Perguntas do score que quase não mudam a chance de compra. */
+  criteriosFracos: string[];
+  /** Critério fora do score que separa muito (ex.: presença). */
+  foraDoScore: string[];
+};
+
+/** Perguntas que entram na nota do Lead Score (rubrica Cris Miura). */
+export const NO_SCORE = new Set([
+  "Faturamento", "Tempo de formado", "Área de atuação", "Idade", "Já é aluno",
+  "Sentimento sobre prevenção", "Confirmou a cadeira", "Acompanhante",
+]);
 
 const SEM = "Sem resposta";
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0);
@@ -135,7 +186,7 @@ function agrupar(pessoas: Pessoa[], ler: (i: Inscrito) => string, convGeral: num
 }
 
 /** Respostas que aparecem bem mais entre os compradores do que entre os que não compraram. */
-function tracosMarcantes(comp: Pessoa[], nao: Pessoa[], limite = 3) {
+function tracosMarcantes(comp: Pessoa[], nao: Pessoa[], limite = 3, minPct = 40) {
   if (!comp.length) return [];
   const out: { criterio: string; valor: string; pctCompradores: number; pctNaoCompradores: number; dif: number }[] = [];
   for (const c of CRITERIOS) {
@@ -153,7 +204,7 @@ function tracosMarcantes(comp: Pessoa[], nao: Pessoa[], limite = 3) {
     for (const [valor, n] of mc) {
       const pc = pct(n, comp.length);
       const pn = pct(mn.get(valor) ?? 0, nao.length);
-      if (pc >= 40 && pc - pn >= 10) out.push({ criterio: c.nome, valor, pctCompradores: pc, pctNaoCompradores: pn, dif: pc - pn });
+      if (pc >= minPct && pc - pn >= 10) out.push({ criterio: c.nome, valor, pctCompradores: pc, pctNaoCompradores: pn, dif: pc - pn });
     }
   }
   return out
@@ -161,6 +212,68 @@ function tracosMarcantes(comp: Pessoa[], nao: Pessoa[], limite = 3) {
     .filter((t, i, l) => l.findIndex((x) => x.criterio === t.criterio) === i) // um traço por critério
     .slice(0, limite)
     .map(({ dif: _dif, ...t }) => t);
+}
+
+const PERGUNTAS = CRITERIOS.filter((c) => c.nome !== "Closer" && !c.nome.startsWith("Nota") && c.nome !== "Tipo do lead");
+
+function respostaMaisComum(l: Pessoa[], ler: (i: Inscrito) => string): string | null {
+  const m = new Map<string, number>();
+  for (const p of l) {
+    const v = ler(p.inscrito);
+    if (v !== SEM) m.set(v, (m.get(v) ?? 0) + 1);
+  }
+  return [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+const fatia = (l: Pessoa[], ler: (i: Inscrito) => string, valor: string) => pct(l.filter((p) => ler(p.inscrito) === valor).length, l.length);
+
+function calcularEmComum(comp: Pessoa[], top: Pessoa[], nao: Pessoa[]): EmComum[] {
+  if (!comp.length) return [];
+  return PERGUNTAS.flatMap((c) => {
+    const valor = respostaMaisComum(comp, c.ler);
+    if (!valor) return [];
+    return [{
+      criterio: c.nome,
+      valor,
+      pctCompradores: fatia(comp, c.ler, valor),
+      pctTopColeta: fatia(top, c.ler, valor),
+      pctNaoCompradores: fatia(nao, c.ler, valor),
+    }];
+  }).sort((a, b) => (b.pctCompradores - b.pctNaoCompradores) - (a.pctCompradores - a.pctNaoCompradores));
+}
+
+function calcularRecomendacoes(pessoas: Pessoa[], criterios: Criterio[], convGeral: number, amostra: number): Recomendacoes {
+  const comNota = pessoas.filter((p) => p.inscrito.nota != null);
+  const media = (l: Pessoa[]) => (l.length ? Math.round((l.reduce((a, p) => a + (p.inscrito.nota ?? 0), 0) / l.length) * 10) / 10 : 0);
+  const notaGeral = media(comNota);
+  const sinais: Sinal[] = [];
+  for (const c of CRITERIOS.filter((x) => NO_SCORE.has(x.nome))) {
+    const grupos = new Map<string, Pessoa[]>();
+    for (const p of comNota) {
+      const v = c.ler(p.inscrito);
+      if (v !== SEM) grupos.set(v, [...(grupos.get(v) ?? []), p]);
+    }
+    for (const [valor, g] of grupos) {
+      if (g.length < amostra) continue;
+      const conversao = pct(g.filter((p) => p.comprou).length, g.length);
+      sinais.push({
+        criterio: c.nome, valor, inscritos: g.length, conversao,
+        lift: convGeral > 0 ? Math.round((conversao / convGeral) * 10) / 10 : 0,
+        notaMedia: media(g), notaGeral,
+      });
+    }
+  }
+  const forte = Math.max(5, convGeral * 0.5);
+  const fraco = Math.max(2, convGeral * 0.3);
+  return {
+    pontuarMais: sinais.filter((x) => x.lift >= 1.3 && x.notaMedia <= notaGeral + 1).sort((a, b) => b.lift - a.lift),
+    pontuarMenos: sinais.filter((x) => x.lift <= 0.7 && x.notaMedia >= notaGeral - 1).sort((a, b) => a.lift - b.lift),
+    certos: sinais.filter((x) => x.lift >= 1.3 && x.notaMedia > notaGeral + 1).sort((a, b) => b.lift - a.lift),
+    criteriosFortes: criterios.filter((c) => NO_SCORE.has(c.nome) && c.forca >= forte).map((c) => c.nome),
+    criteriosFracos: criterios.filter((c) => NO_SCORE.has(c.nome) && c.pior && c.forca <= fraco).map((c) => c.nome),
+    foraDoScore: criterios
+      .filter((c) => !NO_SCORE.has(c.nome) && c.nome !== "Closer" && !c.nome.startsWith("Nota") && c.nome !== "Tipo do lead" && c.forca >= forte)
+      .map((c) => c.nome),
+  };
 }
 
 export function calcularInsights(pessoas: Pessoa[]): Insights {
@@ -245,8 +358,25 @@ export function calcularInsights(pessoas: Pessoa[]): Insights {
       inscritos: altasSem.length,
       presentes: altasSem.filter((p) => p.inscrito.checkinFeito || p.inscrito.d1 || p.inscrito.d2 || p.inscrito.d3).length,
     },
+    emComum: [],
+    maioresColetas: { pessoas: 0, corte: 0, coletado: 0, pctColetado: 0, porClasse: [], tracos: [] },
+    recomendacoes: calcularRecomendacoes(pessoas, criterios, conversaoGeral, amostraMinima),
     frases: [],
   };
+  // Maiores coletas: o quinto de cima dos compradores pelo valor recebido (mínimo 3).
+  const porColeta = [...compradores].sort((a, b) => b.coletado - a.coletado);
+  const top = porColeta.slice(0, Math.min(porColeta.length, Math.max(3, Math.ceil(porColeta.length * 0.2))));
+  const naoCompradores = pessoas.filter((p) => !p.comprou);
+  const coletadoTop = top.reduce((a, p) => a + p.coletado, 0);
+  ins.maioresColetas = {
+    pessoas: top.length,
+    corte: top.length ? top[top.length - 1].coletado : 0,
+    coletado: coletadoTop,
+    pctColetado: pct(coletadoTop, coletadoTotal),
+    porClasse: CLASSES.map((classe) => ({ classe, n: top.filter((p) => p.inscrito.classe === classe).length })).filter((c) => c.n),
+    tracos: tracosMarcantes(top, naoCompradores, 4, 35),
+  };
+  ins.emComum = calcularEmComum(compradores, top, naoCompradores);
   ins.frases = frasesPrincipais(ins);
   return ins;
 }
@@ -301,5 +431,9 @@ function frasesPrincipais(i: Insights): string[] {
     f.push(
       `${i.classesAltasSemCompra.inscritos} leads AA/A/B não compraram, ${i.classesAltasSemCompra.presentes} deles estavam no evento: é aí que o score promete e a venda não vem.`
     );
+  const r = i.recomendacoes;
+  const sinal = (x: Sinal) => `${x.criterio} “${x.valor}” (${x.lift.toLocaleString("pt-BR")}× a média)`;
+  if (r.pontuarMais.length) f.push(`<b>Pontuar mais:</b> ${r.pontuarMais.slice(0, 4).map(sinal).join("; ")}.`);
+  if (r.pontuarMenos.length) f.push(`<b>Pontuar menos:</b> ${r.pontuarMenos.slice(0, 4).map(sinal).join("; ")}.`);
   return f;
 }

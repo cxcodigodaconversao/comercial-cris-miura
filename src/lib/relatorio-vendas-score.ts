@@ -16,7 +16,7 @@
 
 import { CLASSES, normalizarEmail, type Classe, type Inscrito } from "./analise";
 import type { Venda } from "./types";
-import { calcularInsights, type Insights, type Pessoa } from "./insights-lead-score";
+import { calcularInsights, type Insights, type Pessoa, type Sinal } from "./insights-lead-score";
 
 export type EventoRelatorio = { id: string; nome: string; dataInicio: string | null };
 export type InscritoDoEvento = Inscrito & { eventoId: string };
@@ -268,11 +268,39 @@ function tabelaVendas(r: ResumoEvento) {
 }
 
 
-function blocoInsights(ins: Insights | null, aberto: boolean) {
+function blocoInsights(ins: Insights | null) {
   if (!ins) return "";
   const frases = ins.frases.map((f) => `<li>${f}</li>`).join("");
+  const r = ins.recomendacoes;
+  const tabSinais = (l: Sinal[], vazio: string) =>
+    l.length
+      ? `<div class="rolar"><table><thead><tr><th>Pergunta</th><th>Resposta</th><th class="n">Inscritos</th><th class="n">Conversão</th><th class="n">× média</th><th class="n">Nota média que o score dá</th></tr></thead><tbody>${l
+          .map((x) => `<tr><td>${esc(x.criterio)}</td><td>${esc(x.valor)}</td><td class="n">${x.inscritos}</td><td class="n">${pctTxt(x.conversao)}</td><td class="n">${x.lift.toLocaleString("pt-BR")}×</td><td class="n">${x.notaMedia.toLocaleString("pt-BR")} <small>(média geral ${x.notaGeral.toLocaleString("pt-BR")})</small></td></tr>`)
+          .join("")}</tbody></table></div>`
+      : `<p class="nota">${vazio}</p>`;
+  const lista = (l: string[]) => (l.length ? l.join(", ") : "nenhuma");
+  const padroes = `<h4>Padrões: o que pontuar mais e o que pontuar menos</h4>
+<div class="caixa mais"><b>Pontuar MAIS</b> — respostas que compram acima da média, mas o score dá a elas nota média ou menor (não reconhece):${tabSinais(r.pontuarMais, "Nenhuma resposta com amostra suficiente está sendo subvalorizada pelo score.")}</div>
+<div class="caixa menos"><b>Pontuar MENOS</b> — compram abaixo da média, mas o score dá a elas nota média ou maior (valoriza demais):${tabSinais(r.pontuarMenos, "Nenhuma resposta com amostra suficiente está sendo supervalorizada pelo score.")}</div>
+<div class="caixa ok"><b>Score acertando</b> — compram acima da média e já recebem nota acima da média:${tabSinais(r.certos.slice(0, 8), "Nenhuma resposta se destacou ao mesmo tempo em nota e em compra.")}</div>
+<ul><li>Perguntas do score que mais separam quem compra (merecem peso maior): <b>${esc(lista(r.criteriosFortes))}</b>.</li>
+<li>Perguntas do score que quase não mudam a chance de compra (peso pode cair): <b>${esc(lista(r.criteriosFracos))}</b>.</li>
+${r.foraDoScore.length ? `<li>Fora do score, mas separa muito: <b>${esc(r.foraDoScore.join(", "))}</b>. Vale usar na priorização durante o evento.</li>` : ""}</ul>`;
+  const comum = ins.emComum.length
+    ? `<h4>O que os compradores têm em comum (todas as classes)</h4>
+<p class="nota">Em cada pergunta da pesquisa, a resposta mais comum entre quem comprou, comparada com quem não comprou. As primeiras linhas são as que mais diferenciam.</p>
+<div class="rolar"><table><thead><tr><th>Pergunta</th><th>Resposta mais comum de quem comprou</th><th class="n">% dos compradores</th><th class="n">% dos que mais coletaram</th><th class="n">% de quem não comprou</th></tr></thead><tbody>${ins.emComum
+        .map((c) => `<tr${c.pctCompradores - c.pctNaoCompradores >= 10 ? ' class="destaque"' : ""}><td>${esc(c.criterio)}</td><td>${esc(c.valor)}</td><td class="n">${pctTxt(c.pctCompradores)}</td><td class="n">${pctTxt(c.pctTopColeta)}</td><td class="n">${pctTxt(c.pctNaoCompradores)}</td></tr>`)
+        .join("")}</tbody></table></div>`
+    : "";
+  const mc = ins.maioresColetas;
+  const coletas = mc.pessoas
+    ? `<h4>Quem mais coletou: o que tem em comum</h4>
+<p>Os <b>${mc.pessoas}</b> compradores que mais pagaram no evento (a partir de ${reais(mc.corte)} cada) trouxeram <b>${pctTxt(mc.pctColetado)}</b> do coletado. Classes deles: ${mc.porClasse.map((c) => `${selo(c.classe)} ${c.n}`).join(" ")}.</p>
+${mc.tracos.length ? `<ul>${mc.tracos.map((t) => `<li>${esc(t.criterio)} “${esc(t.valor)}”: ${pctTxt(t.pctCompradores)} deles, contra ${pctTxt(t.pctNaoCompradores)} de quem não comprou.</li>`).join("")}</ul>` : `<p class="nota">Nenhuma resposta se destaca nesse grupo em relação a quem não comprou.</p>`}`
+    : "";
   const crit = ins.criterios
-    .map((c, n) => {
+    .map((c) => {
       const maxC = Math.max(1, ...c.grupos.map((g) => g.conversao));
       const linhas = c.grupos
         .map((g) => {
@@ -285,7 +313,7 @@ function blocoInsights(ins: Insights | null, aberto: boolean) {
       const ov = c.oitentaVinte
         ? `<p class="nota">80/20: ${pctTxt(c.oitentaVinte.pctCompradores)} dos compradores estão em ${pctTxt(c.oitentaVinte.pctBase)} da base (${c.oitentaVinte.valores.map((v) => "“" + esc(v) + "”").join(", ")}).</p>`
         : "";
-      return `<details${aberto && n < 3 ? " open" : ""}><summary><b>${esc(c.nome)}</b> <span class="leg">diferença entre a melhor e a pior resposta: ${c.forca.toLocaleString("pt-BR")} pontos</span></summary>
+      return `<details><summary><b>${esc(c.nome)}</b> <span class="leg">diferença entre a melhor e a pior resposta: ${c.forca.toLocaleString("pt-BR")} pontos</span></summary>
 <div class="rolar"><table><thead><tr><th>Resposta</th><th class="n">Inscritos</th><th class="n">Compraram</th><th>Conversão</th><th class="n">% dos compradores</th><th class="n">% da base</th><th class="n">Coletado</th><th class="n">× média</th></tr></thead><tbody>${linhas}</tbody></table></div>${ov}</details>`;
     })
     .join("");
@@ -302,11 +330,14 @@ function blocoInsights(ins: Insights | null, aberto: boolean) {
   const inv = ins.inversoes.length
     ? `<h4>Classes fora de ordem</h4><ul>${ins.inversoes.map((v) => `<li>Classe ${esc(v.pior)} converteu ${pctTxt(v.convPior)}, mais que a ${esc(v.melhor)} (${pctTxt(v.convMelhor)}).</li>`).join("")}</ul>`
     : "";
-  return `<div class="insights"><h3>Insights: o que faz comprar</h3><ul class="frases">${frases}</ul>
-<h4>Cada critério, do que mais separa ao que menos separa</h4>
+  return `<div class="insights"><h4>Resumo</h4><ul class="frases">${frases}</ul>
+${padroes}
+${comum}
+${coletas}
+<h4>Por que cada classe converte</h4><p class="nota">O que os compradores de cada classe têm a mais que os não compradores da mesma classe.</p><ul class="porclasse">${classes}</ul>${inv}
+<h4>Cada pergunta em detalhe, da que mais separa à que menos separa</h4>
 <p class="nota">“× média” = quantas vezes essa resposta converte mais (ou menos) que a média de ${pctTxt(ins.conversaoGeral)}. Linhas apagadas têm menos de ${ins.amostraMinima} inscritos: amostra pequena, não tire conclusão delas.</p>
-${crit}
-<h4>Por que cada classe converte</h4><p class="nota">O que os compradores de cada classe têm a mais que os não compradores da mesma classe.</p><ul class="porclasse">${classes}</ul>${inv}</div>`;
+${crit}</div>`;
 }
 
 export function gerarHtmlRelatorio(
@@ -320,13 +351,20 @@ export function gerarHtmlRelatorio(
       (r, n) => `<section class="evento" id="ev${n}">
 <h2>${esc(r.evento.nome)} <small>${data(r.evento.dataInicio)}</small></h2>
 ${kpis(r)}
-${r.totalInscritos ? `<h3>Conversão por classe</h3>${tabelaClasses(r)}<details class="evins"><summary>Ver insights deste evento</summary>${blocoInsights(r.insights, true)}</details>` : `<p class="vazio">Este evento não tem lead score importado na aba Análise, então as vendas aparecem sem classe.</p>`}
+${r.totalInscritos ? `<h3>Conversão por classe</h3>${tabelaClasses(r)}` : `<p class="vazio">Este evento não tem lead score importado na aba Análise, então as vendas aparecem sem classe.</p>`}
 <h3>Todas as vendas (${r.totalVendas})</h3>
 ${tabelaVendas(r)}
 </section>`
     )
     .join("");
 
+  const comInsights = rel.eventos.filter((r) => r.insights);
+  const insightsFinais = rel.total.insights
+    ? `<section id="insights"><h2>Insights: o que faz comprar e o que pontuar</h2>
+<p class="sub">Todos os eventos com lead score juntos. Cada evento separado está logo abaixo, para conferir se o padrão se repete.</p>
+${blocoInsights(rel.total.insights)}
+${comInsights.length > 1 ? comInsights.map((r) => `<details class="evins"><summary><b>Insights só de ${esc(r.evento.nome)}</b></summary>${blocoInsights(r.insights)}</details>`).join("") : ""}</section>`
+    : "";
   return `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vendas por Lead Score</title>
@@ -353,7 +391,8 @@ td small{display:block;color:var(--mut);font-size:12px}
 tr.melhor td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
 h4{font-size:14px;margin:18px 0 6px}.insights ul{padding-left:18px;margin:6px 0}.insights li{margin:6px 0}
 .frases li{font-size:15px}details{border:1px solid var(--bd);border-radius:10px;padding:8px 10px;margin:8px 0}summary{cursor:pointer}
-details.evins{margin-top:14px}tr.pouca td{opacity:.5}
+details.evins{margin-top:14px}.caixa{border-left:4px solid var(--bd);padding:6px 0 6px 12px;margin:10px 0}.caixa.mais{border-color:#3f9a5a}.caixa.menos{border-color:#c0564b}.caixa.ok{border-color:var(--ac)}tr.destaque td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
+tr.pouca td{opacity:.5}
 .nota,.vazio{color:var(--mut);font-size:13px}
 .filtros{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .filtros button{font:inherit;font-size:13px;padding:5px 10px;border-radius:999px;border:1px solid var(--bd);background:transparent;color:var(--tx);cursor:pointer}
@@ -362,10 +401,11 @@ details.evins{margin-top:14px}tr.pouca td{opacity:.5}
 </style></head><body><main>
 <h1>Vendas por Lead Score</h1>
 <p class="sub">Comercial Cristina Miura · gerado em ${esc(quando)} · venda ligada ao inscrito do mesmo evento pelo e-mail ou, se não achar, pelo telefone.</p>
-<section id="total"><h2>Resumo de todos os eventos</h2>${kpis(rel.total)}${blocoInsights(rel.total.insights, true)}<h3>Conversão por classe (soma dos eventos com lead score)</h3>${tabelaClasses(rel.total)}
+<section id="total"><h2>Resumo de todos os eventos</h2>${kpis(rel.total)}<h3>Conversão por classe (soma dos eventos com lead score)</h3>${tabelaClasses(rel.total)}
 <p class="nota">Conversão = inscritos da classe que compraram ÷ inscritos da classe. “% das vendas” = quanto das vendas achadas na base veio de cada classe. “Vendido” = valor da venda; “Coletado” = o que foi recebido no evento; “% coletado” = coletado ÷ vendido. “Fora da base” = venda cujo comprador não foi achado entre os inscritos do evento.</p></section>
 <div class="topo"><label for="ev">Evento:</label><select id="ev"><option value="">Todos os eventos</option>${opcoes}</select></div>
 ${secoes}
+${insightsFinais}
 </main>
 <script>
 document.getElementById('ev').addEventListener('change',function(){var v=this.value;document.querySelectorAll('section.evento').forEach(function(s){s.style.display=!v||s.id===v?'':'none'});});
