@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Upload } from "lucide-react";
+import { ChevronDown, Download, Upload } from "lucide-react";
 import { supabase } from "@/lib/supabase/cliente";
 import { SELECT_ABORDAGEM, SELECT_INSCRITO } from "@/lib/consultas";
 import { fmtVal } from "@/lib/config";
+import { gerarHtmlRelatorio, montarRelatorio, type EventoRelatorio, type InscritoDoEvento } from "@/lib/relatorio-vendas-score";
+import { SELECT_VENDA } from "@/lib/consultas";
 import { calcularAnalise, type Analise as Numeros, type Classe, type Contagem, type Inscrito } from "@/lib/analise";
 import { abordagensPorMembro, resumoDias, resumoPorCloser } from "@/lib/participantes";
 import type { Abordagem, Evento, Usuario, Venda } from "@/lib/types";
@@ -104,6 +106,7 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
 
   return (
     <>
+      <CardRelatorioVendas />
       {inscritos === null ? (
         <Empty>Carregando…</Empty>
       ) : !a || a.total === 0 ? (
@@ -508,6 +511,72 @@ function PlacarAbordagens({ abordagens, inscritos }: { abordagens: Abordagem[]; 
           {abordagens.length} registro{abordagens.length === 1 ? "" : "s"}. Toque no nome para ver as leads e as
           conversas. Repetir a mesma lead conta uma vez.
         </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Busca todas as linhas de uma consulta, de 1000 em 1000 (limite do Supabase). */
+async function buscarTudo<T>(consulta: (de: number, ate: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const todas: T[] = [];
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await consulta(de, de + 999);
+    if (error) throw new Error(error.message);
+    const linhas = (data ?? []) as T[];
+    todas.push(...linhas);
+    if (linhas.length < 1000) return todas;
+  }
+}
+
+/**
+ * Baixa um HTML com TODAS as vendas de TODOS os eventos, cada uma com a classe
+ * de Lead Score do comprador, e a conversão por classe (src/lib/relatorio-vendas-score.ts).
+ * Lê com o login de quem clica: só admin/gestor veem esta aba, e o RLS deixa
+ * os dois lerem vendas e inscritos de todos os eventos.
+ */
+function CardRelatorioVendas() {
+  const { toast } = useFeedback();
+  const [ocupado, setOcupado] = useState(false);
+
+  async function baixar() {
+    setOcupado(true);
+    try {
+      const { data: evs, error } = await supabase.from("eventos").select("id, nome, dataInicio:data_inicio");
+      if (error) throw new Error(error.message);
+      const vendas = await buscarTudo<Venda>((de, ate) =>
+        supabase.from("vendas").select(SELECT_VENDA).order("criado_em").order("id").range(de, ate)
+      );
+      const inscritos = await buscarTudo<InscritoDoEvento>((de, ate) =>
+        supabase.from("inscritos").select(`eventoId:evento_id, ${SELECT_INSCRITO}`).order("evento_id").order("email").range(de, ate)
+      );
+      const html = gerarHtmlRelatorio(montarRelatorio((evs ?? []) as EventoRelatorio[], inscritos, vendas));
+      const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `vendas-por-lead-score-${new Date().toISOString().slice(0, 10)}.html`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      toast("sucesso", "Relatório baixado.", `${vendas.length} vendas de ${(evs ?? []).length} eventos.`);
+    } catch (e) {
+      toast("erro", "Não foi possível gerar o relatório.", (e as Error).message);
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <Card className="mb-3">
+      <CardContent className="pt-4">
+        <SectionLabel>Vendas por Lead Score</SectionLabel>
+        <p className="mt-1 text-sm text-muted">
+          Um arquivo HTML com todas as vendas de todos os eventos, cada uma com a classe do comprador, e quanto
+          cada classe converte.
+        </p>
+        <Button variant="outline" full className="mt-3" disabled={ocupado} onClick={baixar}>
+          <Download className="h-4 w-4" /> {ocupado ? "Gerando…" : "Baixar HTML de vendas por lead score"}
+        </Button>
       </CardContent>
     </Card>
   );

@@ -1,0 +1,305 @@
+// ─────────────────────────────────────────────────────────────────────────
+// Relatório "Vendas × Lead Score" — um HTML que se abre sozinho no navegador.
+//
+// Junta, para TODOS os eventos, cada venda registrada com a classe de Lead
+// Score do comprador (tabela `inscritos`) e mostra a conversão por classe:
+// quantos inscritos de cada classe compraram. É a pergunta "quais classes
+// estão convertendo mais?", evento a evento e no total.
+//
+// Junção venda ↔ inscrito, dentro do MESMO evento:
+//   1. e-mail normalizado (o caminho de sempre, igual à aba Análise);
+//   2. se o e-mail não casar, telefone (DDD + 8 últimos dígitos) — muita
+//      venda é lançada com o e-mail digitado diferente do da inscrição.
+//
+// Tudo aqui é função pura e testada; a tela só busca os dados e baixa o arquivo.
+// ─────────────────────────────────────────────────────────────────────────
+
+import { CLASSES, normalizarEmail, type Classe, type Inscrito } from "./analise";
+import type { Venda } from "./types";
+
+export type EventoRelatorio = { id: string; nome: string; dataInicio: string | null };
+export type InscritoDoEvento = Inscrito & { eventoId: string };
+
+export type VendaComScore = {
+  venda: Venda;
+  inscrito: Inscrito | null;
+  casouPor: "e-mail" | "telefone" | null;
+  classe: Classe | "Fora da base";
+};
+
+export type LinhaClasse = {
+  classe: Classe;
+  inscritos: number;
+  compradores: number;
+  conversao: number; // % de inscritos da classe que compraram
+  vendas: number;
+  volume: number;
+  pctDasVendas: number; // % das vendas casadas que vieram desta classe
+};
+
+export type ResumoEvento = {
+  evento: EventoRelatorio;
+  totalInscritos: number;
+  totalVendas: number;
+  volume: number;
+  vendasCasadas: number;
+  vendasForaDaBase: number;
+  compradores: number;
+  conversaoGeral: number;
+  porClasse: LinhaClasse[];
+  vendas: VendaComScore[];
+};
+
+const pct = (parte: number, todo: number) => (todo > 0 ? Math.round((parte / todo) * 1000) / 10 : 0);
+
+/** DDD + 8 últimos dígitos. Tira o 55 do país. Devolve null se curto demais. */
+export function chaveTelefone(tel: string | null | undefined): string | null {
+  let d = (tel ?? "").replace(/\D/g, "");
+  if (d.length >= 12 && d.startsWith("55")) d = d.slice(2);
+  d = d.replace(/^0+/, "");
+  if (d.length < 10) return null;
+  return d.slice(0, 2) + d.slice(-8);
+}
+
+function montarClasses(inscritos: Inscrito[], casadas: VendaComScore[]): LinhaClasse[] {
+  const totalCasadas = casadas.length;
+  return CLASSES.map((classe) => {
+    const grupo = inscritos.filter((i) => i.classe === classe);
+    const vendasDaClasse = casadas.filter((v) => v.classe === classe);
+    const compradores = new Set(vendasDaClasse.map((v) => v.inscrito!.email)).size;
+    return {
+      classe,
+      inscritos: grupo.length,
+      compradores,
+      conversao: pct(compradores, grupo.length),
+      vendas: vendasDaClasse.length,
+      volume: vendasDaClasse.reduce((a, v) => a + (v.venda.valor || 0), 0),
+      pctDasVendas: pct(vendasDaClasse.length, totalCasadas),
+    };
+  });
+}
+
+export function resumirEvento(evento: EventoRelatorio, inscritos: Inscrito[], vendas: Venda[]): ResumoEvento {
+  const porEmail = new Map<string, Inscrito>();
+  const porTel = new Map<string, Inscrito>();
+  for (const i of inscritos) {
+    porEmail.set(normalizarEmail(i.email), i);
+    const t = chaveTelefone(i.whatsapp);
+    if (t && !porTel.has(t)) porTel.set(t, i);
+  }
+
+  const lista: VendaComScore[] = vendas.map((venda) => {
+    const e = normalizarEmail(venda.email);
+    let inscrito = e ? porEmail.get(e) ?? null : null;
+    let casouPor: VendaComScore["casouPor"] = inscrito ? "e-mail" : null;
+    if (!inscrito) {
+      const t = chaveTelefone(venda.telefone);
+      inscrito = t ? porTel.get(t) ?? null : null;
+      if (inscrito) casouPor = "telefone";
+    }
+    return { venda, inscrito, casouPor, classe: inscrito ? inscrito.classe : "Fora da base" };
+  });
+  lista.sort((a, b) => (b.venda.criadoEm || "").localeCompare(a.venda.criadoEm || ""));
+
+  const casadas = lista.filter((v) => v.inscrito);
+  const compradores = new Set(casadas.map((v) => v.inscrito!.email)).size;
+  return {
+    evento,
+    totalInscritos: inscritos.length,
+    totalVendas: lista.length,
+    volume: lista.reduce((a, v) => a + (v.venda.valor || 0), 0),
+    vendasCasadas: casadas.length,
+    vendasForaDaBase: lista.length - casadas.length,
+    compradores,
+    conversaoGeral: pct(compradores, inscritos.length),
+    porClasse: montarClasses(inscritos, casadas),
+    vendas: lista,
+  };
+}
+
+/** Um resumo por evento (só os que têm venda ou inscrito), mais recente primeiro. */
+export function montarRelatorio(
+  eventos: EventoRelatorio[],
+  inscritos: InscritoDoEvento[],
+  vendas: Venda[]
+): { eventos: ResumoEvento[]; total: ResumoEvento } {
+  const resumos = eventos
+    .map((ev) =>
+      resumirEvento(
+        ev,
+        inscritos.filter((i) => i.eventoId === ev.id),
+        vendas.filter((v) => v.eventoId === ev.id)
+      )
+    )
+    .filter((r) => r.totalVendas > 0 || r.totalInscritos > 0)
+    .sort((a, b) => (b.evento.dataInicio || "").localeCompare(a.evento.dataInicio || ""));
+
+  // Total: soma dos eventos. Só entram eventos COM lead score importado, senão
+  // as vendas deles inflariam "fora da base" sem ser culpa da junção.
+  const comBase = resumos.filter((r) => r.totalInscritos > 0);
+  const todasCasadas = comBase.flatMap((r) => r.vendas.filter((v) => v.inscrito));
+  const porClasse: LinhaClasse[] = CLASSES.map((classe) => {
+    const linhas = comBase.map((r) => r.porClasse.find((c) => c.classe === classe)!);
+    const inscr = linhas.reduce((a, l) => a + l.inscritos, 0);
+    const comp = linhas.reduce((a, l) => a + l.compradores, 0);
+    const vds = linhas.reduce((a, l) => a + l.vendas, 0);
+    return {
+      classe,
+      inscritos: inscr,
+      compradores: comp,
+      conversao: pct(comp, inscr),
+      vendas: vds,
+      volume: linhas.reduce((a, l) => a + l.volume, 0),
+      pctDasVendas: pct(vds, todasCasadas.length),
+    };
+  });
+  const totalInscritos = comBase.reduce((a, r) => a + r.totalInscritos, 0);
+  const compradores = comBase.reduce((a, r) => a + r.compradores, 0);
+  const todasVendas = comBase.flatMap((r) => r.vendas);
+  const total: ResumoEvento = {
+    evento: { id: "total", nome: "Todos os eventos com lead score", dataInicio: null },
+    totalInscritos,
+    totalVendas: todasVendas.length,
+    volume: todasVendas.reduce((a, v) => a + (v.venda.valor || 0), 0),
+    vendasCasadas: todasCasadas.length,
+    vendasForaDaBase: todasVendas.length - todasCasadas.length,
+    compradores,
+    conversaoGeral: pct(compradores, totalInscritos),
+    porClasse,
+    vendas: [],
+  };
+  return { eventos: resumos, total };
+}
+
+// ── HTML ────────────────────────────────────────────────────────────────
+
+const COR: Record<string, string> = {
+  AA: "#c9a35a", A: "#e2c27e", B: "#6fa8dc", C: "#8fb7a3",
+  D: "#8d9bb3", E: "#a58f6f", F: "#8d6b6b", X: "#5c6b78", "Fora da base": "#3a3a3a",
+};
+const TEXTO_CLARO = new Set(["E", "F", "X", "Fora da base"]);
+const LEGENDA: Record<string, string> = {
+  AA: "Aluno no topo", A: "Topo 15%", B: "15–30%", C: "30–50%",
+  D: "50–70%", E: "70–90%", F: "Últimos 10%", X: "Sem formulário",
+};
+
+const esc = (s: unknown) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const reais = (v: number) => "R$ " + (v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const pctTxt = (n: number) => n.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%";
+const data = (iso: string | null) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "");
+
+function selo(classe: string) {
+  const cor = COR[classe] ?? "#777";
+  const txt = TEXTO_CLARO.has(classe) ? "#fff" : "#1c1d18";
+  return `<span class="selo" style="background:${cor};color:${txt}">${esc(classe === "Fora da base" ? "—" : classe)}</span>`;
+}
+
+function presenca(i: Inscrito | null) {
+  if (!i) return "";
+  const dias = [i.d1 && "D1", i.d2 && "D2", i.d3 && "D3"].filter(Boolean).join(" ");
+  return dias || (i.checkinFeito ? "Sim" : "Não");
+}
+
+function tabelaClasses(r: ResumoEvento) {
+  const maxConv = Math.max(1, ...r.porClasse.map((c) => c.conversao));
+  const melhor = [...r.porClasse].filter((c) => c.inscritos >= 5 && c.compradores > 0).sort((a, b) => b.conversao - a.conversao)[0];
+  const linhas = r.porClasse
+    .filter((c) => c.inscritos > 0 || c.vendas > 0)
+    .map(
+      (c) => `<tr${melhor && c.classe === melhor.classe ? ' class="melhor"' : ""}>
+<td>${selo(c.classe)} <span class="leg">${esc(LEGENDA[c.classe])}</span></td>
+<td class="n">${c.inscritos}</td><td class="n">${c.compradores}</td>
+<td class="barra"><div><i style="width:${(100 * c.conversao) / maxConv}%;background:${COR[c.classe]}"></i></div><b>${pctTxt(c.conversao)}</b></td>
+<td class="n">${c.vendas}</td><td class="n">${pctTxt(c.pctDasVendas)}</td><td class="n">${reais(c.volume)}</td></tr>`
+    )
+    .join("");
+  return `<div class="rolar"><table class="classes"><thead><tr><th>Classe</th><th class="n">Inscritos</th><th class="n">Compraram</th><th>Conversão</th><th class="n">Vendas</th><th class="n">% das vendas</th><th class="n">Volume</th></tr></thead><tbody>${linhas}</tbody></table></div>
+${melhor ? `<p class="nota">Maior conversão: <b>classe ${esc(melhor.classe)}</b> (${pctTxt(melhor.conversao)} dos inscritos compraram). Classes com menos de 5 inscritos não entram no destaque.</p>` : ""}`;
+}
+
+function kpis(r: ResumoEvento) {
+  const k = (v: string, l: string) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
+  return `<div class="kpis">${k(String(r.totalVendas), "Vendas")}${k(reais(r.volume), "Volume")}${k(String(r.totalInscritos), "Inscritos com score")}${k(String(r.compradores), "Inscritos que compraram")}${k(pctTxt(r.conversaoGeral), "Conversão geral")}${k(String(r.vendasForaDaBase), "Vendas fora da base")}</div>`;
+}
+
+function tabelaVendas(r: ResumoEvento) {
+  if (!r.vendas.length) return `<p class="vazio">Nenhuma venda registrada neste evento.</p>`;
+  const linhas = r.vendas
+    .map(({ venda: v, inscrito: i, casouPor, classe }) => `<tr data-classe="${esc(classe)}">
+<td>${selo(classe)}</td><td class="n">${i?.nota != null ? Math.round(i.nota) : ""}</td>
+<td>${esc(v.cliente)}<small>${esc(v.email ?? "")}</small></td>
+<td>${esc(v.closerNome)}</td><td>${esc(v.produto ?? "")}</td>
+<td class="n">${reais(v.valor)}</td><td class="n">${reais(v.recebido)}</td>
+<td>${data(v.dataVenda ?? v.criadoEm?.slice(0, 10) ?? null)}</td>
+<td>${esc(presenca(i))}</td><td>${i?.jaAluno === true ? "Sim" : i?.jaAluno === false ? "Não" : ""}</td>
+<td>${esc(i?.faturamento ?? "")}</td><td>${esc(casouPor ?? "não achado")}</td></tr>`)
+    .join("");
+  const filtros = ["Todas", ...CLASSES, "Fora da base"]
+    .filter((c) => c === "Todas" || r.vendas.some((v) => v.classe === c))
+    .map((c) => `<button type="button" data-filtro="${esc(c)}"${c === "Todas" ? ' class="ativo"' : ""}>${esc(c)}</button>`)
+    .join("");
+  return `<div class="filtros">${filtros}</div><div class="rolar"><table class="vendas"><thead><tr><th>Classe</th><th class="n">Nota</th><th>Cliente</th><th>Closer</th><th>Produto</th><th class="n">Valor</th><th class="n">Recebido</th><th>Data</th><th>Presença</th><th>Aluno</th><th>Faturamento</th><th>Achado por</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
+}
+
+export function gerarHtmlRelatorio(
+  rel: { eventos: ResumoEvento[]; total: ResumoEvento },
+  geradoEm: Date = new Date()
+): string {
+  const quando = geradoEm.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });
+  const opcoes = rel.eventos.map((r, n) => `<option value="ev${n}">${esc(r.evento.nome)}</option>`).join("");
+  const secoes = rel.eventos
+    .map(
+      (r, n) => `<section class="evento" id="ev${n}">
+<h2>${esc(r.evento.nome)} <small>${data(r.evento.dataInicio)}</small></h2>
+${kpis(r)}
+${r.totalInscritos ? `<h3>Conversão por classe</h3>${tabelaClasses(r)}` : `<p class="vazio">Este evento não tem lead score importado na aba Análise, então as vendas aparecem sem classe.</p>`}
+<h3>Todas as vendas (${r.totalVendas})</h3>
+${tabelaVendas(r)}
+</section>`
+    )
+    .join("");
+
+  return `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vendas por Lead Score</title>
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--tx:#1c1d18;--mut:#6b6a63;--bd:#e4e0d6;--ac:#9a7b3c}
+@media (prefers-color-scheme:dark){:root{--bg:#141412;--card:#1e1e1b;--tx:#ecebe6;--mut:#a3a199;--bd:#33322d;--ac:#d4b16a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:20px;margin:0 0 12px}h2 small{color:var(--mut);font-weight:400;font-size:14px}
+h3{font-size:15px;margin:22px 0 8px;color:var(--ac);text-transform:uppercase;letter-spacing:.04em}
+.sub{color:var(--mut);margin:0 0 16px}
+section{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px;margin:16px 0}
+.topo{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
+select{font:inherit;padding:8px 10px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx);max-width:100%}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+.kpi{border:1px solid var(--bd);border-radius:10px;padding:10px}.kpi b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.kpi span{color:var(--mut);font-size:12px}
+.rolar{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12px;color:var(--mut);font-weight:600;padding:8px 6px;border-bottom:1px solid var(--bd);white-space:nowrap}
+td{padding:8px 6px;border-bottom:1px solid var(--bd);vertical-align:top}.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td small{display:block;color:var(--mut);font-size:12px}
+.selo{display:inline-block;min-width:30px;text-align:center;font-weight:700;font-size:12px;border-radius:6px;padding:2px 6px}
+.leg{color:var(--mut);font-size:12px}
+.barra{min-width:170px}.barra div{display:inline-block;width:110px;height:10px;background:var(--bd);border-radius:5px;overflow:hidden;vertical-align:middle;margin-right:8px}.barra i{display:block;height:100%}
+tr.melhor td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
+.nota,.vazio{color:var(--mut);font-size:13px}
+.filtros{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.filtros button{font:inherit;font-size:13px;padding:5px 10px;border-radius:999px;border:1px solid var(--bd);background:transparent;color:var(--tx);cursor:pointer}
+.filtros button.ativo{background:var(--ac);border-color:var(--ac);color:#fff}
+@media print{.topo,.filtros{display:none}section{break-inside:avoid-page}}
+</style></head><body><main>
+<h1>Vendas por Lead Score</h1>
+<p class="sub">Comercial Cristina Miura · gerado em ${esc(quando)} · venda ligada ao inscrito do mesmo evento pelo e-mail ou, se não achar, pelo telefone.</p>
+<section id="total"><h2>Resumo de todos os eventos</h2>${kpis(rel.total)}<h3>Conversão por classe (soma dos eventos com lead score)</h3>${tabelaClasses(rel.total)}
+<p class="nota">Conversão = inscritos da classe que compraram ÷ inscritos da classe. “% das vendas” = quanto das vendas achadas na base veio de cada classe. “Fora da base” = venda cujo comprador não foi achado entre os inscritos do evento.</p></section>
+<div class="topo"><label for="ev">Evento:</label><select id="ev"><option value="">Todos os eventos</option>${opcoes}</select></div>
+${secoes}
+</main>
+<script>
+document.getElementById('ev').addEventListener('change',function(){var v=this.value;document.querySelectorAll('section.evento').forEach(function(s){s.style.display=!v||s.id===v?'':'none'});});
+document.querySelectorAll('.filtros').forEach(function(f){f.addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;f.querySelectorAll('button').forEach(function(x){x.classList.toggle('ativo',x===b)});var c=b.dataset.filtro;f.nextElementSibling.querySelectorAll('tbody tr').forEach(function(tr){tr.style.display=c==='Todas'||tr.dataset.classe===c?'':'none'});});});
+</script>
+</body></html>`;
+}
