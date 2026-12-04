@@ -16,6 +16,7 @@
 
 import { CLASSES, normalizarEmail, type Classe, type Inscrito } from "./analise";
 import type { Venda } from "./types";
+import { calcularInsights, type Insights, type Pessoa } from "./insights-lead-score";
 
 export type EventoRelatorio = { id: string; nome: string; dataInicio: string | null };
 export type InscritoDoEvento = Inscrito & { eventoId: string };
@@ -50,6 +51,9 @@ export type ResumoEvento = {
   conversaoGeral: number;
   porClasse: LinhaClasse[];
   vendas: VendaComScore[];
+  /** Inscritos cruzados com o que compraram (base dos insights). */
+  pessoas: Pessoa[];
+  insights: Insights | null;
 };
 
 const pct = (parte: number, todo: number) => (todo > 0 ? Math.round((parte / todo) * 1000) / 10 : 0);
@@ -106,6 +110,17 @@ export function resumirEvento(evento: EventoRelatorio, inscritos: Inscrito[], ve
 
   const casadas = lista.filter((v) => v.inscrito);
   const compradores = new Set(casadas.map((v) => v.inscrito!.email)).size;
+  const doInscrito = new Map<string, VendaComScore[]>();
+  for (const v of casadas) doInscrito.set(v.inscrito!.email, [...(doInscrito.get(v.inscrito!.email) ?? []), v]);
+  const pessoas: Pessoa[] = inscritos.map((inscrito) => {
+    const vs = doInscrito.get(inscrito.email) ?? [];
+    return {
+      inscrito,
+      comprou: vs.length > 0,
+      vendido: vs.reduce((a, v) => a + (v.venda.valor || 0), 0),
+      coletado: vs.reduce((a, v) => a + (v.venda.recebido || 0), 0),
+    };
+  });
   return {
     evento,
     totalInscritos: inscritos.length,
@@ -118,6 +133,8 @@ export function resumirEvento(evento: EventoRelatorio, inscritos: Inscrito[], ve
     conversaoGeral: pct(compradores, inscritos.length),
     porClasse: montarClasses(inscritos, casadas),
     vendas: lista,
+    pessoas,
+    insights: inscritos.length ? calcularInsights(pessoas) : null,
   };
 }
 
@@ -173,6 +190,8 @@ export function montarRelatorio(
     conversaoGeral: pct(compradores, totalInscritos),
     porClasse,
     vendas: [],
+    pessoas: comBase.flatMap((r) => r.pessoas),
+    insights: comBase.length ? calcularInsights(comBase.flatMap((r) => r.pessoas)) : null,
   };
   return { eventos: resumos, total };
 }
@@ -248,6 +267,48 @@ function tabelaVendas(r: ResumoEvento) {
   return `<div class="filtros">${filtros}</div><div class="rolar"><table class="vendas"><thead><tr><th>Classe</th><th class="n">Nota</th><th>Cliente</th><th>Closer</th><th>Produto</th><th class="n">Vendido</th><th class="n">Coletado</th><th>Data</th><th>Presença</th><th>Aluno</th><th>Faturamento</th><th>Achado por</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
 }
 
+
+function blocoInsights(ins: Insights | null, aberto: boolean) {
+  if (!ins) return "";
+  const frases = ins.frases.map((f) => `<li>${f}</li>`).join("");
+  const crit = ins.criterios
+    .map((c, n) => {
+      const maxC = Math.max(1, ...c.grupos.map((g) => g.conversao));
+      const linhas = c.grupos
+        .map((g) => {
+          const pouca = g.inscritos < ins.amostraMinima;
+          return `<tr${pouca ? ' class="pouca"' : ""}><td>${esc(g.valor)}</td><td class="n">${g.inscritos}</td><td class="n">${g.compradores}</td>
+<td class="barra"><div><i style="width:${(100 * g.conversao) / maxC}%;background:var(--ac)"></i></div><b>${pctTxt(g.conversao)}</b></td>
+<td class="n">${pctTxt(g.pctCompradores)}</td><td class="n">${pctTxt(g.pctBase)}</td><td class="n">${reais(g.coletado)}</td><td class="n">${g.compradores ? g.lift.toLocaleString("pt-BR") + "×" : "—"}</td></tr>`;
+        })
+        .join("");
+      const ov = c.oitentaVinte
+        ? `<p class="nota">80/20: ${pctTxt(c.oitentaVinte.pctCompradores)} dos compradores estão em ${pctTxt(c.oitentaVinte.pctBase)} da base (${c.oitentaVinte.valores.map((v) => "“" + esc(v) + "”").join(", ")}).</p>`
+        : "";
+      return `<details${aberto && n < 3 ? " open" : ""}><summary><b>${esc(c.nome)}</b> <span class="leg">diferença entre a melhor e a pior resposta: ${c.forca.toLocaleString("pt-BR")} pontos</span></summary>
+<div class="rolar"><table><thead><tr><th>Resposta</th><th class="n">Inscritos</th><th class="n">Compraram</th><th>Conversão</th><th class="n">% dos compradores</th><th class="n">% da base</th><th class="n">Coletado</th><th class="n">× média</th></tr></thead><tbody>${linhas}</tbody></table></div>${ov}</details>`;
+    })
+    .join("");
+  const classes = ins.porClasse
+    .map((c) => {
+      const tr = c.tracos.length
+        ? c.tracos.map((t) => `${esc(t.criterio)} “${esc(t.valor)}” (${pctTxt(t.pctCompradores)} dos compradores, ${pctTxt(t.pctNaoCompradores)} dos que não compraram)`).join("; ")
+        : c.compradores
+          ? "os compradores não se diferenciam dos outros da classe em nenhum critério"
+          : "ninguém comprou";
+      return `<li>${selo(c.classe)} <b>${pctTxt(c.conversao)}</b> (${c.compradores} de ${c.inscritos}): ${tr}.</li>`;
+    })
+    .join("");
+  const inv = ins.inversoes.length
+    ? `<h4>Classes fora de ordem</h4><ul>${ins.inversoes.map((v) => `<li>Classe ${esc(v.pior)} converteu ${pctTxt(v.convPior)}, mais que a ${esc(v.melhor)} (${pctTxt(v.convMelhor)}).</li>`).join("")}</ul>`
+    : "";
+  return `<div class="insights"><h3>Insights: o que faz comprar</h3><ul class="frases">${frases}</ul>
+<h4>Cada critério, do que mais separa ao que menos separa</h4>
+<p class="nota">“× média” = quantas vezes essa resposta converte mais (ou menos) que a média de ${pctTxt(ins.conversaoGeral)}. Linhas apagadas têm menos de ${ins.amostraMinima} inscritos: amostra pequena, não tire conclusão delas.</p>
+${crit}
+<h4>Por que cada classe converte</h4><p class="nota">O que os compradores de cada classe têm a mais que os não compradores da mesma classe.</p><ul class="porclasse">${classes}</ul>${inv}</div>`;
+}
+
 export function gerarHtmlRelatorio(
   rel: { eventos: ResumoEvento[]; total: ResumoEvento },
   geradoEm: Date = new Date()
@@ -259,7 +320,7 @@ export function gerarHtmlRelatorio(
       (r, n) => `<section class="evento" id="ev${n}">
 <h2>${esc(r.evento.nome)} <small>${data(r.evento.dataInicio)}</small></h2>
 ${kpis(r)}
-${r.totalInscritos ? `<h3>Conversão por classe</h3>${tabelaClasses(r)}` : `<p class="vazio">Este evento não tem lead score importado na aba Análise, então as vendas aparecem sem classe.</p>`}
+${r.totalInscritos ? `<h3>Conversão por classe</h3>${tabelaClasses(r)}<details class="evins"><summary>Ver insights deste evento</summary>${blocoInsights(r.insights, true)}</details>` : `<p class="vazio">Este evento não tem lead score importado na aba Análise, então as vendas aparecem sem classe.</p>`}
 <h3>Todas as vendas (${r.totalVendas})</h3>
 ${tabelaVendas(r)}
 </section>`
@@ -290,15 +351,18 @@ td small{display:block;color:var(--mut);font-size:12px}
 .leg{color:var(--mut);font-size:12px}
 .barra{min-width:170px}.barra div{display:inline-block;width:110px;height:10px;background:var(--bd);border-radius:5px;overflow:hidden;vertical-align:middle;margin-right:8px}.barra i{display:block;height:100%}
 tr.melhor td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
+h4{font-size:14px;margin:18px 0 6px}.insights ul{padding-left:18px;margin:6px 0}.insights li{margin:6px 0}
+.frases li{font-size:15px}details{border:1px solid var(--bd);border-radius:10px;padding:8px 10px;margin:8px 0}summary{cursor:pointer}
+details.evins{margin-top:14px}tr.pouca td{opacity:.5}
 .nota,.vazio{color:var(--mut);font-size:13px}
 .filtros{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .filtros button{font:inherit;font-size:13px;padding:5px 10px;border-radius:999px;border:1px solid var(--bd);background:transparent;color:var(--tx);cursor:pointer}
 .filtros button.ativo{background:var(--ac);border-color:var(--ac);color:#fff}
-@media print{.topo,.filtros{display:none}section{break-inside:avoid-page}}
+@media print{.topo,.filtros{display:none}details{display:block}section{break-inside:avoid-page}}
 </style></head><body><main>
 <h1>Vendas por Lead Score</h1>
 <p class="sub">Comercial Cristina Miura · gerado em ${esc(quando)} · venda ligada ao inscrito do mesmo evento pelo e-mail ou, se não achar, pelo telefone.</p>
-<section id="total"><h2>Resumo de todos os eventos</h2>${kpis(rel.total)}<h3>Conversão por classe (soma dos eventos com lead score)</h3>${tabelaClasses(rel.total)}
+<section id="total"><h2>Resumo de todos os eventos</h2>${kpis(rel.total)}${blocoInsights(rel.total.insights, true)}<h3>Conversão por classe (soma dos eventos com lead score)</h3>${tabelaClasses(rel.total)}
 <p class="nota">Conversão = inscritos da classe que compraram ÷ inscritos da classe. “% das vendas” = quanto das vendas achadas na base veio de cada classe. “Vendido” = valor da venda; “Coletado” = o que foi recebido no evento; “% coletado” = coletado ÷ vendido. “Fora da base” = venda cujo comprador não foi achado entre os inscritos do evento.</p></section>
 <div class="topo"><label for="ev">Evento:</label><select id="ev"><option value="">Todos os eventos</option>${opcoes}</select></div>
 ${secoes}
