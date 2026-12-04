@@ -17,6 +17,7 @@ import {
   contarPorClasse,
   contarPorDia,
   detalhesDe,
+  respostasAbertasDe,
   ehAluno,
   ehNaoAluno,
   filtrarAluno,
@@ -557,6 +558,7 @@ function Ficha({
   const wa = linkWhatsapp(i.whatsapp);
   const ig = linkInstagram(i.extras.instagram);
   const detalhes = detalhesDe(i);
+  const abertas = respostasAbertasDe(i);
   const [texto, setTexto] = useState("");
   const [salvando, setSalvando] = useState(false);
 
@@ -683,6 +685,20 @@ function Ficha({
                 <span className="num font-medium">{fmtVal(v.valor)}</span>
                 <span className="text-muted"> · {v.closerNome}</span>
               </p>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {abertas.length > 0 && (
+        <Card className="mb-3 border-accent">
+          <CardContent className="pt-4">
+            <SectionLabel>Respostas abertas (nas palavras da pessoa)</SectionLabel>
+            {abertas.map((a) => (
+              <div key={a.label} className="mt-2">
+                <p className="text-xs text-muted">{a.label}</p>
+                <p className="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed">“{a.valor}”</p>
+              </div>
             ))}
           </CardContent>
         </Card>

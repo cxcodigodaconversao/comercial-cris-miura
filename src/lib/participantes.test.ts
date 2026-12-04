@@ -9,6 +9,7 @@ import {
   contarPorClasse,
   filtrarClasse,
   detalhesDe,
+  respostasAbertasDe,
   ehAluno,
   estaPresente,
   filtrarAluno,
@@ -176,6 +177,15 @@ describe("ordenarParticipantes", () => {
       p({ nome: "Sem nota", email: "x@x", classe: "X", nota: null }),
     ];
     expect(ordenarParticipantes(lista).map((i) => i.nome)).toEqual(["AA alto", "AA baixo", "C1", "Sem nota"]);
+  });
+});
+
+describe("respostasAbertasDe", () => {
+  it("traz o texto inteiro das respostas abertas e fica fora dos detalhes", () => {
+    const longo = "Paciente não volta para a manutenção e acha caro o tratamento periodontal completo";
+    const i = p({ barreira: longo, mais_confuso: "  ", cro: "MG 1" });
+    expect(respostasAbertasDe(i)).toEqual([{ label: "Maior barreira hoje", valor: longo }]);
+    expect(detalhesDe(i).map((x) => x.label)).toEqual(["CRO"]);
   });
 });
 

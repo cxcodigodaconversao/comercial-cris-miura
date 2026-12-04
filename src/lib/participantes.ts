@@ -384,14 +384,11 @@ export const CAMPOS_EXTRAS: { chave: string; label: string }[] = [
   { chave: "categoria", label: "Categoria" },
   { chave: "qual_curso", label: "Curso que já fez" },
   { chave: "sentimento_prevencao", label: "Sentimento sobre prevenção" },
-  { chave: "mais_confuso", label: "O que mais confunde" },
-  { chave: "barreira", label: "Maior barreira" },
   { chave: "pretende_participar", label: "Pretende participar" },
   { chave: "compromisso", label: "Compromisso declarado" },
   { chave: "acompanhante", label: "Vai levar acompanhante" },
   { chave: "nome_acompanhante", label: "Nome do acompanhante" },
   { chave: "telefone_acompanhante", label: "Telefone do acompanhante" },
-  { chave: "necessidade_descricao", label: "Necessidade de acessibilidade" },
   { chave: "form_status", label: "Status no formulário" },
   { chave: "form_enviado", label: "Inscrição enviada em" },
   { chave: "comentario", label: "Comentário da equipe" },
@@ -401,7 +398,26 @@ export const CAMPOS_EXTRAS: { chave: string; label: string }[] = [
   { chave: "utm_campaign", label: "Campanha (UTM)" },
 ];
 
+/**
+ * Respostas ABERTAS do formulário, com o texto inteiro, num cartão próprio
+ * no alto da ficha: é nas palavras da pessoa que o closer acha a dor.
+ */
+export const RESPOSTAS_ABERTAS: { chave: string; label: string }[] = [
+  { chave: "barreira", label: "Maior barreira hoje" },
+  { chave: "mais_confuso", label: "O que mais confunde" },
+  { chave: "necessidade_descricao", label: "Necessidade de acessibilidade" },
+];
+
 export type CampoDetalhe = { label: string; valor: string };
+
+/** As respostas abertas preenchidas, na ordem de RESPOSTAS_ABERTAS. */
+export function respostasAbertasDe(i: Inscrito): CampoDetalhe[] {
+  return RESPOSTAS_ABERTAS.flatMap(({ chave, label }) => {
+    const v = i.extras[chave];
+    const valor = typeof v === "string" ? v.trim() : "";
+    return valor ? [{ label, valor }] : [];
+  });
+}
 
 /** Os extras preenchidos, na ordem de CAMPOS_EXTRAS, já como texto. */
 export function detalhesDe(i: Inscrito): CampoDetalhe[] {
