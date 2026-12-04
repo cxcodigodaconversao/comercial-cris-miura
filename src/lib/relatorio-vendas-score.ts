@@ -17,6 +17,7 @@
 import { CLASSES, normalizarEmail, type Classe, type Inscrito } from "./analise";
 import type { Venda } from "./types";
 import { calcularInsights, type Insights, type Pessoa, type Sinal } from "./insights-lead-score";
+import { calcularScoreSugerido, type ScoreSugerido } from "./score-sugerido";
 
 export type EventoRelatorio = { id: string; nome: string; dataInicio: string | null };
 export type InscritoDoEvento = Inscrito & { eventoId: string };
@@ -54,6 +55,7 @@ export type ResumoEvento = {
   /** Inscritos cruzados com o que compraram (base dos insights). */
   pessoas: Pessoa[];
   insights: Insights | null;
+  sugerido: ScoreSugerido | null;
 };
 
 const pct = (parte: number, todo: number) => (todo > 0 ? Math.round((parte / todo) * 1000) / 10 : 0);
@@ -135,6 +137,7 @@ export function resumirEvento(evento: EventoRelatorio, inscritos: Inscrito[], ve
     vendas: lista,
     pessoas,
     insights: inscritos.length ? calcularInsights(pessoas) : null,
+    sugerido: inscritos.length ? calcularScoreSugerido(pessoas) : null,
   };
 }
 
@@ -192,6 +195,7 @@ export function montarRelatorio(
     vendas: [],
     pessoas: comBase.flatMap((r) => r.pessoas),
     insights: comBase.length ? calcularInsights(comBase.flatMap((r) => r.pessoas)) : null,
+    sugerido: comBase.length ? calcularScoreSugerido(comBase.flatMap((r) => r.pessoas)) : null,
   };
   return { eventos: resumos, total };
 }
@@ -268,7 +272,46 @@ function tabelaVendas(r: ResumoEvento) {
 }
 
 
-function blocoInsights(ins: Insights | null) {
+function blocoSugerido(sg: ScoreSugerido | null) {
+  if (!sg)
+    return `<p class="nota">Ainda não dá para sugerir um score novo: são precisos pelo menos 30 pessoas que responderam o formulário e 5 compradores entre elas.</p>`;
+  const n1 = (n: number | null) => (n == null ? "—" : n.toLocaleString("pt-BR", { maximumFractionDigits: 1 }));
+  const linhasComp = sg.comparacao
+    .filter((c) => c.atual.n || c.sugerido.n)
+    .map((c) => `<tr><td>${selo(c.classe)}</td>
+<td class="n">${c.atual.n}</td><td class="n">${c.atual.compradores}</td><td class="n"><b>${c.atual.n ? pctTxt(c.atual.conversao) : "—"}</b></td><td class="n">${reais(c.atual.coletado)}</td>
+<td class="n sep">${c.sugerido.n}</td><td class="n">${c.sugerido.compradores}</td><td class="n"><b>${c.sugerido.n ? pctTxt(c.sugerido.conversao) : "—"}</b></td><td class="n">${reais(c.sugerido.coletado)}</td></tr>`)
+    .join("");
+  const regras = sg.regras
+    .map((r) => `<details${r.peso >= 10 ? " open" : ""}><summary><b>${esc(r.pergunta)}</b> <span class="leg">peso sugerido ${n1(r.peso)} pts · hoje ${n1(r.pesoAtual)} pts</span></summary>
+<div class="rolar"><table><thead><tr><th>Resposta</th><th class="n">Inscritos</th><th class="n">Compraram</th><th class="n">Conversão</th><th class="n">Pontos hoje</th><th class="n">Pontos sugeridos</th></tr></thead><tbody>${r.respostas
+      .map((x) => {
+        const sobe = x.ptsAtual != null && r.pesoAtual ? x.ptsSugerido / (r.peso || 1) - x.ptsAtual / r.pesoAtual : 0;
+        return `<tr${x.inscritos < 10 ? ' class="pouca"' : ""}><td>${esc(x.valor)}</td><td class="n">${x.inscritos}</td><td class="n">${x.compradores}</td><td class="n">${pctTxt(x.conversao)}</td><td class="n">${n1(x.ptsAtual)}</td><td class="n"><b>${n1(x.ptsSugerido)}</b> ${sobe >= 0.25 ? '<span class="sobe">▲</span>' : sobe <= -0.25 ? '<span class="desce">▼</span>' : ""}</td></tr>`;
+      })
+      .join("")}</tbody></table></div></details>`)
+    .join("");
+  const baixos = sg.compradoresBaixos.length
+    ? `<h4>Compradores que o score atual colocou em D, E ou F (${sg.compradoresBaixos.length})</h4>
+<p class="nota">Ordenados pelo que pagaram. “Por que estava baixo” = respostas que hoje valem pouco e que, nas vendas reais, compram bem.</p>
+<div class="rolar"><table><thead><tr><th>Comprador</th><th class="n">Coletado</th><th>Hoje</th><th>Sugerido</th><th>Por que estava baixo</th></tr></thead><tbody>${sg.compradoresBaixos
+        .map((c) => `<tr><td>${esc(c.nome)}<small>${esc(c.email)}</small></td><td class="n">${reais(c.coletado)}</td><td>${selo(c.classeAtual)} <small>nota ${n1(c.notaAtual)}</small></td><td>${selo(c.classeSugerida)} <small>nota ${n1(c.notaSugerida)}</small></td><td>${c.motivos.length ? esc(c.motivos.join("; ")) : '<span class="leg">nenhuma resposta explica: comprou por outro motivo (presença, closer, relação)</span>'}</td></tr>`)
+        .join("")}</tbody></table></div>`
+    : "";
+  const sobeDesce = (a: number, b: number) => (b > a ? `subiria de ${pctTxt(a)} para <b>${pctTxt(b)}</b>` : `ficaria em ${pctTxt(b)} (hoje ${pctTxt(a)})`);
+  return `<div class="caixa ok"><p><b>Resumo:</b> com o score sugerido, a conversão do topo (os 30% melhores, A+B) ${sobeDesce(sg.topo.atual, sg.topo.sugerido)}, e o topo passaria a ter <b>${pctTxt(sg.topo.pctCompradoresSugerido)} dos compradores</b> (hoje ${pctTxt(sg.topo.pctCompradoresAtual)}).${sg.compradoresBaixos.length ? ` Dos ${sg.compradoresBaixos.length} compradores que hoje estão em D/E/F, <b>${sg.sobemParaTopo}</b> subiriam para A ou B.` : ""}</p>
+${sg.perfilA.length ? `<p><b>Perfil do lead A pelas vendas reais:</b></p><ul>${sg.perfilA.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>
+<h4>Conversão por classe: score de hoje x score sugerido</h4>
+<div class="rolar"><table><thead><tr><th></th><th class="n" colspan="4">Hoje</th><th class="n sep" colspan="4">Sugerido</th></tr><tr><th>Classe</th><th class="n">Pessoas</th><th class="n">Compraram</th><th class="n">Conversão</th><th class="n">Coletado</th><th class="n sep">Pessoas</th><th class="n">Compraram</th><th class="n">Conversão</th><th class="n">Coletado</th></tr></thead><tbody>${linhasComp}</tbody></table></div>
+<p class="nota">O score sugerido não tem AA: aluno passa a ser só uma das perguntas. Classes pelos mesmos cortes de posição de hoje (A = 15% de cima, B = 15–30%, C = 30–50%, D = 50–70%, E = 70–90%, F = últimos 10%). Só entram as ${sg.respondentes} pessoas que responderam o formulário.</p>
+<h4>Nova pontuação, pergunta por pergunta</h4>
+<p class="nota">A pergunta que mais separa comprador de não comprador ganha mais peso; as melhores respostas somam 100. ▲ = resposta que deve ganhar pontos; ▼ = que deve perder. Linhas apagadas têm menos de 10 pessoas (os pontos delas foram puxados para a média). Presença fica fora porque o score é para priorizar antes do evento.</p>
+${regras}
+${baixos}
+<p class="nota"><b>Atenção:</b> esta pontuação foi tirada destas mesmas vendas, então tende a parecer melhor aqui do que vai ser no próximo evento. Valide aplicando no próximo evento antes de trocar a regra de vez.</p>`;
+}
+
+function blocoInsights(ins: Insights | null, sg: ScoreSugerido | null) {
   if (!ins) return "";
   const frases = ins.frases.map((f) => `<li>${f}</li>`).join("");
   const r = ins.recomendacoes;
@@ -330,14 +373,14 @@ ${mc.tracos.length ? `<ul>${mc.tracos.map((t) => `<li>${esc(t.criterio)} “${es
   const inv = ins.inversoes.length
     ? `<h4>Classes fora de ordem</h4><ul>${ins.inversoes.map((v) => `<li>Classe ${esc(v.pior)} converteu ${pctTxt(v.convPior)}, mais que a ${esc(v.melhor)} (${pctTxt(v.convMelhor)}).</li>`).join("")}</ul>`
     : "";
-  return `<div class="insights"><h4>Resumo</h4><ul class="frases">${frases}</ul>
+  return `<div class="insights"><h3>Lead score sugerido pelas vendas reais</h3>${blocoSugerido(sg)}<details class="descr"><summary><b>Análise descritiva</b> <span class="leg">o que os compradores têm em comum, quem mais coletou, cada pergunta em detalhe</span></summary><h4>Resumo</h4><ul class="frases">${frases}</ul>
 ${padroes}
 ${comum}
 ${coletas}
 <h4>Por que cada classe converte</h4><p class="nota">O que os compradores de cada classe têm a mais que os não compradores da mesma classe.</p><ul class="porclasse">${classes}</ul>${inv}
 <h4>Cada pergunta em detalhe, da que mais separa à que menos separa</h4>
 <p class="nota">“× média” = quantas vezes essa resposta converte mais (ou menos) que a média de ${pctTxt(ins.conversaoGeral)}. Linhas apagadas têm menos de ${ins.amostraMinima} inscritos: amostra pequena, não tire conclusão delas.</p>
-${crit}</div>`;
+${crit}</details></div>`;
 }
 
 export function gerarHtmlRelatorio(
@@ -360,10 +403,10 @@ ${tabelaVendas(r)}
 
   const comInsights = rel.eventos.filter((r) => r.insights);
   const insightsFinais = rel.total.insights
-    ? `<section id="insights"><h2>Insights: o que faz comprar e o que pontuar</h2>
+    ? `<section id="insights"><h2>Insights: qual lead score potencializar</h2>
 <p class="sub">Todos os eventos com lead score juntos. Cada evento separado está logo abaixo, para conferir se o padrão se repete.</p>
-${blocoInsights(rel.total.insights)}
-${comInsights.length > 1 ? comInsights.map((r) => `<details class="evins"><summary><b>Insights só de ${esc(r.evento.nome)}</b></summary>${blocoInsights(r.insights)}</details>`).join("") : ""}</section>`
+${blocoInsights(rel.total.insights, rel.total.sugerido)}
+${comInsights.length > 1 ? comInsights.map((r) => `<details class="evins"><summary><b>Insights só de ${esc(r.evento.nome)}</b></summary>${blocoInsights(r.insights, r.sugerido)}</details>`).join("") : ""}</section>`
     : "";
   return `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -391,7 +434,8 @@ td small{display:block;color:var(--mut);font-size:12px}
 tr.melhor td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
 h4{font-size:14px;margin:18px 0 6px}.insights ul{padding-left:18px;margin:6px 0}.insights li{margin:6px 0}
 .frases li{font-size:15px}details{border:1px solid var(--bd);border-radius:10px;padding:8px 10px;margin:8px 0}summary{cursor:pointer}
-details.evins{margin-top:14px}.caixa{border-left:4px solid var(--bd);padding:6px 0 6px 12px;margin:10px 0}.caixa.mais{border-color:#3f9a5a}.caixa.menos{border-color:#c0564b}.caixa.ok{border-color:var(--ac)}tr.destaque td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
+details.evins{margin-top:14px}.caixa{border-left:4px solid var(--bd);padding:6px 0 6px 12px;margin:10px 0}.caixa.mais{border-color:#3f9a5a}.caixa.menos{border-color:#c0564b}.caixa.ok{border-color:var(--ac)}td.sep,th.sep{border-left:2px solid var(--bd)}.sobe{color:#3f9a5a}.desce{color:#c0564b}details.descr{margin-top:22px}
+tr.destaque td{background:color-mix(in srgb,var(--ac) 12%,transparent)}
 tr.pouca td{opacity:.5}
 .nota,.vazio{color:var(--mut);font-size:13px}
 .filtros{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
