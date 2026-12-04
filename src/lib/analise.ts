@@ -17,6 +17,12 @@ import { resumoPresenca, type ResumoPresenca } from "./participantes";
 
 export const CLASSES = ["AA", "A", "B", "C", "D", "E", "F", "X"] as const;
 export type Classe = (typeof CLASSES)[number];
+/**
+ * A classe AA saiu do lead score de 04/12/2026 (aluna virou pontos da nota).
+ * Evento ainda não recalculado pode ter AA: ela só aparece quando tem gente.
+ */
+export const semAAVazio = (c: { classe: string; n?: number; inscritos?: number }) =>
+  c.classe !== "AA" || (c.n ?? c.inscritos ?? 0) > 0;
 
 export type Inscrito = {
   email: string;
@@ -221,7 +227,7 @@ export function calcularAnalise(inscritos: Inscrito[], vendas: Venda[]): Analise
     const grupo = inscritos.filter((i) => i.classe === classe);
     const compraram = grupo.filter(comprou).length;
     return { classe, n: grupo.length, vendas: compraram, conversao: pct(compraram, grupo.length) };
-  });
+  }).filter(semAAVazio);
 
   const checkinFeito = inscritos.filter((i) => i.checkinFeito).length;
   const compraram = inscritos.filter(comprou).length;

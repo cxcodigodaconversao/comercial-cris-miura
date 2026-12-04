@@ -429,7 +429,7 @@ function frasesPrincipais(i: Insights): string[] {
     );
   if (i.classesAltasSemCompra.inscritos)
     f.push(
-      `${i.classesAltasSemCompra.inscritos} leads AA/A/B não compraram, ${i.classesAltasSemCompra.presentes} deles estavam no evento: é aí que o score promete e a venda não vem.`
+      `${i.classesAltasSemCompra.inscritos} leads do topo (A/B) não compraram, ${i.classesAltasSemCompra.presentes} deles estavam no evento: é aí que o score promete e a venda não vem.`
     );
   const r = i.recomendacoes;
   const sinal = (x: Sinal) => `${x.criterio} “${x.valor}” (${x.lift.toLocaleString("pt-BR")}× a média)`;

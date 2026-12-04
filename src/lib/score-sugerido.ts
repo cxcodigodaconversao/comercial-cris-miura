@@ -163,7 +163,7 @@ export function calcularScoreSugerido(pessoas: Pessoa[]): ScoreSugerido | null {
     classe,
     atual: resumo(resp.filter((p) => p.inscrito.classe === classe)),
     sugerido: resumo(resp.filter((p) => nova.get(p)!.classe === classe)),
-  }));
+  })).filter((l) => l.classe !== "AA" || l.atual.n > 0);
 
   // Topo = os 30% de cima (atual: AA+A+B; sugerido: A+B).
   const topoAtual = resp.filter((p) => ["AA", "A", "B"].includes(p.inscrito.classe));

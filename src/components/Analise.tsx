@@ -175,7 +175,7 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
                 <Kpi valor={String(a.jaAlunos)} rotulo="Já alunos" />
               </div>
               <div className="mt-3 flex gap-2 border-t border-border pt-3">
-                <Kpi valor={`${a.mqlTop} · ${a.pctMqlTop}%`} rotulo="MQL top (AA+A+B)" />
+                <Kpi valor={`${a.mqlTop} · ${a.pctMqlTop}%`} rotulo={a.porClasse.some((c) => c.classe === "AA") ? "MQL top (AA+A+B)" : "MQL top (A+B)"} />
                 <Kpi valor={String(a.mqlAmplo)} rotulo="MQL amplo (+C)" />
               </div>
               <div className="mt-4 space-y-1.5">
@@ -222,7 +222,7 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
                   </table>
                 </div>
                 <p className="mt-2 text-xs text-muted">
-                  Closer = quem confirmou a lead (planilha do Clint, vem no painel importado). MQL = AA+A+B. Para ver
+                  Closer = quem confirmou a lead (planilha do Clint, vem no painel importado). MQL = A+B (e AA, em evento ainda na regra antiga). Para ver
                   os nomes, use o filtro “Closer” na aba Participantes.
                 </p>
               </CardContent>

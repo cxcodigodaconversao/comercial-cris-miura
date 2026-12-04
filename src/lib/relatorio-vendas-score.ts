@@ -14,7 +14,7 @@
 // Tudo aqui é função pura e testada; a tela só busca os dados e baixa o arquivo.
 // ─────────────────────────────────────────────────────────────────────────
 
-import { CLASSES, normalizarEmail, type Classe, type Inscrito } from "./analise";
+import { CLASSES, normalizarEmail, semAAVazio, type Classe, type Inscrito } from "./analise";
 import type { Venda } from "./types";
 import { calcularInsights, type Insights, type Pessoa, type Sinal } from "./insights-lead-score";
 import { calcularScoreSugerido, type ScoreSugerido } from "./score-sugerido";
@@ -206,6 +206,8 @@ export function montarRelatorio(
     abertas: comBase.length ? analisarAbertas(comBase.flatMap((r) => r.pessoas)) : null,
     avatar: comBase.length ? compararComAvatar(comBase.flatMap((r) => r.pessoas)) : null,
   };
+  // AA saiu do lead score novo: some das tabelas quando não tem ninguém.
+  for (const r of [...resumos, total]) r.porClasse = r.porClasse.filter(semAAVazio);
   return { eventos: resumos, total };
 }
 

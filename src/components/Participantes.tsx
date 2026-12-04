@@ -186,6 +186,8 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
 
   /** Contagem por classe respeitando os OUTROS filtros (busca, presença,
    *  aluno) — assim o número no chip é "quantos dessa classe eu veria". */
+  // AA saiu do lead score de 04/12/2026: só aparece em evento ainda não recalculado.
+  const temAA = useMemo(() => !!inscritos?.some((i) => i.classe === "AA"), [inscritos]);
   const porClasse = useMemo(
     () =>
       contarPorClasse(
@@ -396,7 +398,7 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
           {/* Lead Score: filtro e legenda ao mesmo tempo. Cores do painel;
               toque liga/desliga a classe, pode marcar várias. */}
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {CLASSES.map((c) => {
+            {CLASSES.filter((c) => c !== "AA" || temAA).map((c) => {
               const ativo = classes.has(c);
               const apagado = classes.size > 0 && !ativo;
               return (
@@ -427,7 +429,7 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
             )}
           </div>
           <p className="mt-1.5 text-[11px] leading-snug text-muted">
-            {CLASSES.map((c, k) => (
+            {CLASSES.filter((c) => c !== "AA" || temAA).map((c, k) => (
               <span key={c}>
                 {k > 0 && " · "}
                 <span className="font-semibold">{c}</span> {LEGENDA_CURTA[c]}
