@@ -54,3 +54,25 @@ describe("relatório vendas × lead score", () => {
     expect(html).not.toContain("Maior conversão"); // classes com < 5 inscritos não viram destaque
   });
 });
+
+import { porGenero } from "./relatorio-vendas-score";
+describe("homens x mulheres", () => {
+  it("conta conversão e pagamento integral por gênero", () => {
+    const pessoa = (genero: string | undefined, comprou: boolean, vendido = 0, coletado = 0, presente = true) => ({
+      inscrito: { extras: genero ? { genero } : {}, checkinFeito: presente, d1: false, d2: false, d3: false } as never,
+      comprou,
+      vendido,
+      coletado,
+    });
+    const l = porGenero([
+      pessoa("Feminino", true, 35964, 35964),
+      pessoa("Feminino", false),
+      pessoa("Masculino", true, 35964, 2997),
+      pessoa("Masculino", false, 0, 0, false),
+      pessoa(undefined, false),
+    ]);
+    expect(l.map((x) => x.nome)).toEqual(["Mulheres", "Homens", "Sem resposta"]);
+    expect(l[0]).toMatchObject({ inscritos: 2, compradores: 1, convPresentes: 50, integral: 1 });
+    expect(l[1]).toMatchObject({ inscritos: 2, presentes: 1, convPresentes: 100, integral: 0, coletado: 2997 });
+  });
+});

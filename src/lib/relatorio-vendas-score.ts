@@ -241,6 +241,48 @@ function presenca(i: Inscrito | null) {
   return dias || (i.checkinFeito ? "Sim" : "Não");
 }
 
+/** Homens x mulheres: conversão sobre inscritos e sobre presentes, e quanto cada grupo pagou. */
+export function porGenero(pessoas: Pessoa[]) {
+  const grupo = (p: Pessoa) => {
+    const g = p.inscrito.extras.genero ?? p.inscrito.extras.genero_inferido;
+    const t = typeof g === "string" ? g.trim().toLowerCase() : "";
+    return t.startsWith("f") ? "Mulheres" : t.startsWith("m") ? "Homens" : "Sem resposta";
+  };
+  const presente = (p: Pessoa) => p.inscrito.checkinFeito || p.inscrito.d1 || p.inscrito.d2 || p.inscrito.d3;
+  return ["Mulheres", "Homens", "Sem resposta"]
+    .map((nome) => {
+      const g = pessoas.filter((p) => grupo(p) === nome);
+      const pres = g.filter(presente);
+      const comp = g.filter((p) => p.comprou);
+      const vendido = comp.reduce((a, p) => a + p.vendido, 0);
+      const coletado = comp.reduce((a, p) => a + p.coletado, 0);
+      return {
+        nome,
+        inscritos: g.length,
+        presentes: pres.length,
+        compradores: comp.length,
+        convInscritos: pct(comp.length, g.length),
+        convPresentes: pct(pres.filter((p) => p.comprou).length, pres.length),
+        integral: comp.filter((p) => p.vendido > 0 && p.coletado >= 0.9 * p.vendido).length,
+        vendido,
+        coletado,
+      };
+    })
+    .filter((l) => l.inscritos > 0);
+}
+
+function tabelaGenero(r: ResumoEvento) {
+  const l = porGenero(r.pessoas);
+  if (!l.length || l.every((x) => x.nome === "Sem resposta")) return "";
+  const linhas = l
+    .map(
+      (x) => `<tr><td>${x.nome}</td><td class="n">${x.inscritos}</td><td class="n">${x.presentes}</td><td class="n">${x.compradores}</td><td class="n">${pctTxt(x.convInscritos)}</td><td class="n"><b>${pctTxt(x.convPresentes)}</b></td><td class="n">${x.integral}</td><td class="n">${reais(x.vendido)}</td><td class="n">${reais(x.coletado)}</td><td class="n">${pctTxt(pct(x.coletado, x.vendido))}</td></tr>`
+    )
+    .join("");
+  return `<h3>Homens x mulheres</h3><div class="rolar"><table class="classes"><thead><tr><th>Gênero</th><th class="n">Inscritos</th><th class="n">Presentes</th><th class="n">Compraram</th><th class="n">Conversão (inscritos)</th><th class="n">Conversão (presentes)</th><th class="n">Pagaram integral</th><th class="n">Vendido</th><th class="n">Coletado</th><th class="n">% coletado</th></tr></thead><tbody>${linhas}</tbody></table></div>
+<p class="nota">Gênero respondido no formulário de inscrição (ou deduzido pelo nome quando o painel fez isso). “Pagaram integral” = coletou 90% ou mais do vendido no evento.</p>`;
+}
+
 function tabelaClasses(r: ResumoEvento) {
   const maxConv = Math.max(1, ...r.porClasse.map((c) => c.conversao));
   const melhor = [...r.porClasse].filter((c) => c.inscritos >= 5 && c.compradores > 0).sort((a, b) => b.conversao - a.conversao)[0];
@@ -480,7 +522,7 @@ export function gerarHtmlRelatorio(
       (r, n) => `<section class="evento" id="ev${n}">
 <h2>${esc(r.evento.nome)} <small>${data(r.evento.dataInicio)}</small></h2>
 ${kpis(r)}
-${r.totalInscritos ? `<h3>Conversão por classe</h3>${tabelaClasses(r)}` : `<p class="vazio">Este evento não tem lead score importado na aba Análise, então as vendas aparecem sem classe.</p>`}
+${r.totalInscritos ? `<h3>Conversão por classe</h3>${tabelaClasses(r)}${tabelaGenero(r)}` : `<p class="vazio">Este evento não tem lead score importado na aba Análise, então as vendas aparecem sem classe.</p>`}
 <h3>Todas as vendas (${r.totalVendas})</h3>
 ${tabelaVendas(r)}
 </section>`
@@ -532,7 +574,7 @@ tr.pouca td{opacity:.5}
 </style></head><body><main>
 <h1>Vendas por Lead Score</h1>
 <p class="sub">Comercial Cristina Miura · gerado em ${esc(quando)} · venda ligada ao inscrito do mesmo evento pelo e-mail ou, se não achar, pelo telefone.</p>
-<section id="total"><h2>Resumo de todos os eventos</h2>${kpis(rel.total)}<h3>Conversão por classe (soma dos eventos com lead score)</h3>${tabelaClasses(rel.total)}
+<section id="total"><h2>Resumo de todos os eventos</h2>${kpis(rel.total)}<h3>Conversão por classe (soma dos eventos com lead score)</h3>${tabelaClasses(rel.total)}${tabelaGenero(rel.total)}
 <p class="nota">Conversão = inscritos da classe que compraram ÷ inscritos da classe. “% das vendas” = quanto das vendas achadas na base veio de cada classe. “Vendido” = valor da venda; “Coletado” = o que foi recebido no evento; “% coletado” = coletado ÷ vendido. “Fora da base” = venda cujo comprador não foi achado entre os inscritos do evento.</p></section>
 <div class="topo"><label for="ev">Evento:</label><select id="ev"><option value="">Todos os eventos</option>${opcoes}</select></div>
 ${secoes}
