@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Download, RefreshCw, Upload } from "lucide-react";
+import { ChevronDown, Download, ExternalLink, RefreshCw, Upload } from "lucide-react";
 import { supabase } from "@/lib/supabase/cliente";
 import { SELECT_ABORDAGEM, SELECT_INSCRITO } from "@/lib/consultas";
 import { fmtVal } from "@/lib/config";
@@ -584,7 +584,19 @@ function CardRelatorioVendas() {
   const { toast } = useFeedback();
   const [ocupado, setOcupado] = useState(false);
 
-  async function baixar() {
+  /**
+   * "abrir": abre o relatório numa aba nova do próprio navegador (funciona no
+   * celular, onde o arquivo .html baixado não abre). A aba é aberta JÁ no
+   * toque — o celular bloqueia aba aberta depois de esperar o banco — e o
+   * relatório é escrito nela quando fica pronto.
+   */
+  async function gerar(modo: "abrir" | "baixar") {
+    const aba = modo === "abrir" ? window.open("", "_blank") : null;
+    if (aba) {
+      aba.document.title = "Vendas por Lead Score";
+      aba.document.body.innerHTML =
+        '<p style="font-family:sans-serif;padding:24px;color:#555">Gerando o relatório de vendas por lead score…</p>';
+    }
     setOcupado(true);
     try {
       const { data: evs, error } = await supabase.from("eventos").select("id, nome, dataInicio:data_inicio");
@@ -596,6 +608,13 @@ function CardRelatorioVendas() {
         supabase.from("inscritos").select(`eventoId:evento_id, ${SELECT_INSCRITO}`).order("evento_id").order("email").range(de, ate)
       );
       const html = gerarHtmlRelatorio(montarRelatorio((evs ?? []) as EventoRelatorio[], inscritos, vendas));
+      if (aba && !aba.closed) {
+        aba.document.open();
+        aba.document.write(html);
+        aba.document.close();
+        toast("sucesso", "Relatório aberto numa aba nova.", `${vendas.length} vendas de ${(evs ?? []).length} eventos.`);
+        return;
+      }
       const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
       const link = document.createElement("a");
       link.href = url;
@@ -604,8 +623,13 @@ function CardRelatorioVendas() {
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      toast("sucesso", "Relatório baixado.", `${vendas.length} vendas de ${(evs ?? []).length} eventos.`);
+      toast(
+        "sucesso",
+        modo === "abrir" ? "O navegador bloqueou a aba nova, então o relatório foi baixado." : "Relatório baixado.",
+        `${vendas.length} vendas de ${(evs ?? []).length} eventos.`
+      );
     } catch (e) {
+      if (aba && !aba.closed) aba.close();
       toast("erro", "Não foi possível gerar o relatório.", (e as Error).message);
     } finally {
       setOcupado(false);
@@ -620,8 +644,11 @@ function CardRelatorioVendas() {
           Um arquivo HTML com todas as vendas de todos os eventos, cada uma com a classe do comprador, e quanto
           cada classe converte.
         </p>
-        <Button variant="outline" full className="mt-3" disabled={ocupado} onClick={baixar}>
-          <Download className="h-4 w-4" /> {ocupado ? "Gerando…" : "Baixar HTML de vendas por lead score"}
+        <Button variant="accent" full className="mt-3" disabled={ocupado} onClick={() => void gerar("abrir")}>
+          <ExternalLink className="h-4 w-4" /> {ocupado ? "Gerando…" : "Abrir relatório de vendas por lead score"}
+        </Button>
+        <Button variant="outline" full className="mt-2" disabled={ocupado} onClick={() => void gerar("baixar")}>
+          <Download className="h-4 w-4" /> Baixar como arquivo HTML (computador)
         </Button>
       </CardContent>
     </Card>
