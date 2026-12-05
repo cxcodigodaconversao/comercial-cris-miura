@@ -1,5 +1,6 @@
 "use client";
 
+import type { DadosCompra } from "@/lib/pre-venda";
 import { useMemo, useState } from "react";
 import { CalendarDays, ChevronDown, KeyRound, LogOut, Menu, LineChart, TriangleAlert, Users } from "lucide-react";
 import { supabase } from "@/lib/supabase/cliente";
@@ -39,6 +40,7 @@ export function AppShell({ perfil }: { perfil: Usuario }) {
   // O promotor abre direto em Vendas: é lá que ele trabalha o dia inteiro.
   const [aba, setAba] = useState<Aba>(veTudo ? "ranking" : isPromotor ? "vendas" : "registrar");
   const [menuAberto, setMenuAberto] = useState(false);
+  const [compra, setCompra] = useState<DadosCompra | null>(null);
   const [senhaAberta, setSenhaAberta] = useState(false);
   const [seletorAberto, setSeletorAberto] = useState(false);
 
@@ -113,7 +115,7 @@ export function AppShell({ perfil }: { perfil: Usuario }) {
       </nav>
 
       <main className="flex-1 p-3" style={{ paddingBottom: "calc(0.75rem + var(--safe-bottom))" }}>
-        {aba === "registrar" && !isPromotor && <Registrar perfil={perfil} evento={evento} />}
+        {aba === "registrar" && !isPromotor && <Registrar perfil={perfil} evento={evento} preenchido={compra} />}
         {aba === "ranking" && veTudo && <Ranking vendas={vendas} evento={evento} />}
         {aba === "pontos" && !veTudo && <MeusPontos vendas={vendas} perfil={perfil} />}
         {aba === "vendas" && <Vendas vendas={vendas} perfil={perfil} evento={evento} />}
@@ -122,7 +124,22 @@ export function AppShell({ perfil }: { perfil: Usuario }) {
         )}
         {aba === "links" && <MeusLinks perfil={perfil} evento={evento} />}
         {aba === "analise" && veTudo && <Analise evento={evento} vendas={vendas} perfil={perfil} />}
-        {aba === "participantes" && <Participantes evento={evento} vendas={vendas} perfil={perfil} />}
+        {aba === "participantes" && (
+          <Participantes
+            evento={evento}
+            vendas={vendas}
+            perfil={perfil}
+            onRegistrarCompra={
+              isPromotor
+                ? undefined
+                : (dados) => {
+                    setCompra(dados);
+                    setAba("registrar");
+                    window.scrollTo({ top: 0 });
+                  }
+            }
+          />
+        )}
         {aba === "abordagens" && <Abordagens evento={evento} perfil={perfil} />}
         {aba === "usuarios" && isAdmin && <Usuarios perfil={perfil} />}
       </main>

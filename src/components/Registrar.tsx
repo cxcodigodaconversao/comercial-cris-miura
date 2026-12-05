@@ -7,13 +7,23 @@ import { SELECT_LEAD, vendaParaLinha } from "@/lib/consultas";
 import { fmtPts } from "@/lib/config";
 import { calcularPontos, type ContextoVenda } from "@/lib/pontuacao";
 import type { Evento, Lead, Usuario } from "@/lib/types";
+import type { DadosCompra } from "@/lib/pre-venda";
 import { QrScanner } from "./QrScanner";
 import { Button } from "./ui/button";
 import { Card, CardContent, SectionLabel } from "./ui/card";
 import { Field, Input, OptionList, Select, SimNao, Textarea } from "./ui/field";
 import { useFeedback } from "./ui/feedback";
 
-export function Registrar({ perfil, evento }: { perfil: Usuario; evento: Evento }) {
+export function Registrar({
+  perfil,
+  evento,
+  preenchido,
+}: {
+  perfil: Usuario;
+  evento: Evento;
+  /** Dados vindos da ficha do participante ("Registrar compra"). */
+  preenchido?: DadosCompra | null;
+}) {
   const { toast } = useFeedback();
 
   const [cliente, setCliente] = useState("");
@@ -43,6 +53,44 @@ export function Registrar({ perfil, evento }: { perfil: Usuario; evento: Evento 
     setFaixa(null);
     setLeadId(null);
   }, [evento.id, evento.produtos]);
+
+  // Veio da ficha do participante: preenche o que a base tem da pessoa e
+  // procura o crachá dela (lead) pelo e-mail, para ligar a venda ao lead.
+  useEffect(() => {
+    // Cada clique em "Registrar compra" vale uma vez: voltar à aba depois
+    // não pode repreencher o formulário com a mesma pessoa.
+    if (!preenchido || tokensUsados.has(preenchido.token)) return;
+    tokensUsados.add(preenchido.token);
+    setCliente(preenchido.nome);
+    setEmail(preenchido.email);
+    setTelefone(preenchido.telefone);
+    setCpf(preenchido.cpf);
+    setCep(preenchido.cep);
+    setLeadId(null);
+    setDataVenda((d) => d || hojeISO());
+    setScanMsg(`✓ Dados puxados da ficha: ${preenchido.nome}${preenchido.resumo ? " · " + preenchido.resumo : ""}`);
+    if (!preenchido.email) return;
+    let ativo = true;
+    (async () => {
+      const { data } = await supabase
+        .from("leads")
+        .select(SELECT_LEAD)
+        .eq("evento_id", evento.id)
+        .eq("email", preenchido.email.toLowerCase())
+        .limit(1)
+        .maybeSingle();
+      if (!ativo || !data) return;
+      const lead = data as unknown as Lead;
+      setLeadId(lead.id);
+      // Completa só o que a ficha não tinha.
+      setTelefone((t) => t || lead.telefone || "");
+      setCpf((c) => c || lead.cpf || "");
+      setCep((c) => c || lead.cep || "");
+    })();
+    return () => {
+      ativo = false;
+    };
+  }, [preenchido, evento.id]);
 
   const contexto: ContextoVenda = useMemo(
     () => ({
@@ -304,4 +352,12 @@ export function Registrar({ perfil, evento }: { perfil: Usuario; evento: Evento 
       {scanOpen && <QrScanner onRead={onQrRead} onClose={() => setScanOpen(false)} />}
     </>
   );
+}
+
+const tokensUsados = new Set<string>();
+
+/** Data de hoje no fuso do aparelho, no formato do campo de data. */
+function hojeISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }

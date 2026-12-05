@@ -70,6 +70,32 @@ describe("credenciamento", () => {
     expect(por.get("porta@x.com")!.extras.inscricao).toBe("porta");
     expect(dia2.resumo).toMatchObject({ novos: 1, atualizados: 2, presentes: 3 });
   });
+  it("manhã e tarde pelo horário da leitura, sem perder a manhã ao reimportar", () => {
+    const manha = aplicarCredenciamento([], [
+      cred({ "Check-in feito?": "Sim", "Data e hora do check-in": "04/12/2026 08:10:00", "Atualizado em": "05/12/2026 08:30:00" }),
+      cred({ Email: "b@x.com", "Nome completo": "Bia", "Check-in feito?": "Sim", "Data e hora do check-in": "04/12/2026 09:00:00", "Atualizado em": "04/12/2026 09:00:00" }),
+    ]);
+    const ana1 = manha.linhas.find((r) => r.email === "ana@x.com")!;
+    expect(ana1.extras.sessoes).toEqual({ d1m: "Sim", d2m: "Sim" });
+
+    // À tarde o "Atualizado em" da Ana vira 14:05; a manhã continua marcada.
+    const tarde = aplicarCredenciamento(manha.linhas, [
+      cred({ "Check-in feito?": "Sim", "Data e hora do check-in": "04/12/2026 08:10:00", "Atualizado em": "05/12/2026 14:05:00" }),
+      cred({ Email: "b@x.com", "Nome completo": "Bia", "Check-in feito?": "Sim", "Data e hora do check-in": "04/12/2026 09:00:00", "Atualizado em": "05/12/2026 13:40:00" }),
+      cred({ Email: "c@x.com", "Nome completo": "Caio", "Check-in feito?": "Sim", "Data e hora do check-in": "05/12/2026 12:30:00", "Atualizado em": "05/12/2026 12:30:00" }),
+    ]);
+    const por = new Map(tarde.linhas.map((r) => [r.email, r]));
+    expect(por.get("ana@x.com")!.extras.sessoes).toEqual({ d1m: "Sim", d2m: "Sim", d2t: "Sim" });
+    expect(por.get("b@x.com")!.extras.sessoes).toEqual({ d1m: "Sim", d2t: "Sim" });
+    expect(por.get("c@x.com")!.extras.sessoes).toEqual({ d2t: "Sim" }); // novo, chegou depois do meio-dia
+  });
+  it("aceita colunas Check-in D2 Manhã / Tarde", () => {
+    const r = aplicarCredenciamento([], [
+      cred({ "Check-in feito?": "Sim", "Data e hora do check-in": "04/12/2026 08:10:00", "Check-in D2 Tarde": "Sim", "Check-in D2 Manhã": "Não" }),
+    ]).linhas[0];
+    expect(r.extras.sessoes).toEqual({ d1m: "Sim", d2t: "Sim" });
+    expect(r.d2).toBe(true);
+  });
   it("dias: ignora data solta longe do evento e aceita Date do Excel", () => {
     expect(
       diasDaPlanilha([

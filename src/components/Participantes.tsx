@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Instagram, MessageCircle, Search, Send, Trash2 } from "lucide-react";
+import { ArrowLeft, Instagram, MessageCircle, Search, Send, ShoppingCart, Trash2 } from "lucide-react";
+import { dadosDaCompra, type DadosCompra } from "@/lib/pre-venda";
 import { supabase } from "@/lib/supabase/cliente";
 import { SELECT_ABORDAGEM, SELECT_INSCRITO } from "@/lib/consultas";
 import { fmtVal } from "@/lib/config";
@@ -37,6 +38,7 @@ import {
   type FiltroDia,
   type FiltroPresenca,
 } from "@/lib/participantes";
+import { filtrarRecorte, RECORTES, temTurnos } from "@/lib/periodos";
 import type { Abordagem, Evento, Usuario, Venda } from "@/lib/types";
 import { useUsuarios } from "@/lib/useUsuarios";
 import { Badge } from "./ui/badge";
@@ -56,13 +58,25 @@ import { useFeedback } from "./ui/feedback";
  * A busca roda toda no cliente: são ~500 registros já carregados, e ir ao
  * banco a cada tecla deixaria a digitação travada no celular do salão.
  */
-export function Participantes({ evento, vendas, perfil }: { evento: Evento; vendas: Venda[]; perfil: Usuario }) {
+export function Participantes({
+  evento,
+  vendas,
+  perfil,
+  onRegistrarCompra,
+}: {
+  evento: Evento;
+  vendas: Venda[];
+  perfil: Usuario;
+  /** Abre a tela de Registrar já preenchida com os dados da pessoa. */
+  onRegistrarCompra?: (dados: DadosCompra) => void;
+}) {
   const { toast, confirmar } = useFeedback();
   const [inscritos, setInscritos] = useState<Inscrito[] | null>(null);
   const [termo, setTermo] = useState("");
   const [presenca, setPresenca] = useState<FiltroPresenca>("todos");
   const [aluno, setAluno] = useState<FiltroAluno>("todos");
   const [dia, setDia] = useState<FiltroDia>("todos");
+  const [recorte, setRecorte] = useState("");
   const [classes, setClasses] = useState<Set<Classe>>(new Set());
   const [closer, setCloser] = useState<string>("todos");
   const [aberto, setAberto] = useState<Inscrito | null>(null);
@@ -75,6 +89,7 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
     setPresenca("todos");
     setAluno("todos");
     setDia("todos");
+    setRecorte("");
     setClasses(new Set());
     setCloser("todos");
     (async () => {
@@ -174,14 +189,14 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
         ? ordenarParticipantes(
             filtrarCloser(
               filtrarClasse(
-                filtrarDia(filtrarAluno(filtrarPresenca(filtrarParticipantes(inscritos, termo), presenca), aluno), dia),
+                filtrarRecorte(filtrarDia(filtrarAluno(filtrarPresenca(filtrarParticipantes(inscritos, termo), presenca), aluno), dia), recorte),
                 classes
               ),
               closer
             )
           )
         : [],
-    [inscritos, termo, presenca, aluno, dia, classes, closer]
+    [inscritos, termo, presenca, aluno, dia, recorte, classes, closer]
   );
 
   /** Contagem por classe respeitando os OUTROS filtros (busca, presença,
@@ -193,12 +208,12 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
       contarPorClasse(
         inscritos
           ? filtrarCloser(
-              filtrarDia(filtrarAluno(filtrarPresenca(filtrarParticipantes(inscritos, termo), presenca), aluno), dia),
+              filtrarRecorte(filtrarDia(filtrarAluno(filtrarPresenca(filtrarParticipantes(inscritos, termo), presenca), aluno), dia), recorte),
               closer
             )
           : []
       ),
-    [inscritos, termo, presenca, aluno, dia, closer]
+    [inscritos, termo, presenca, aluno, dia, recorte, closer]
   );
 
   /** Mesma ideia para os chips de dia: respeitam busca, aluno e classe. */
@@ -218,12 +233,12 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
       contarPorCloser(
         inscritos
           ? filtrarClasse(
-              filtrarDia(filtrarAluno(filtrarPresenca(filtrarParticipantes(inscritos, termo), presenca), aluno), dia),
+              filtrarRecorte(filtrarDia(filtrarAluno(filtrarPresenca(filtrarParticipantes(inscritos, termo), presenca), aluno), dia), recorte),
               classes
             )
           : []
       ),
-    [inscritos, termo, presenca, aluno, dia, classes]
+    [inscritos, termo, presenca, aluno, dia, recorte, classes]
   );
   const temCloser = useMemo(() => (inscritos ?? []).some((i) => closerDe(i)), [inscritos]);
   const semCloser = useMemo(
@@ -231,17 +246,37 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
       inscritos
         ? filtrarCloser(
             filtrarClasse(
-              filtrarDia(filtrarAluno(filtrarPresenca(filtrarParticipantes(inscritos, termo), presenca), aluno), dia),
+              filtrarRecorte(filtrarDia(filtrarAluno(filtrarPresenca(filtrarParticipantes(inscritos, termo), presenca), aluno), dia), recorte),
               classes
             ),
             SEM_CLOSER
           ).length
         : 0,
-    [inscritos, termo, presenca, aluno, dia, classes]
+    [inscritos, termo, presenca, aluno, dia, recorte, classes]
   );
+
+  /** Chips de período (manhã/tarde): mesma base dos chips de dia. Só
+   *  aparecem quando a planilha do credenciamento trouxe check-in por turno. */
+  const temPeriodos = useMemo(() => (inscritos ? temTurnos(inscritos) : false), [inscritos]);
+  /** Evento de 2 dias (ou 3º dia ainda não aconteceu): sem chips do 3º dia. */
+  const chipsPeriodo = useMemo(
+    () => CHIPS_PERIODO.filter((c) => !c.valor.includes("d3") || (inscritos ?? []).some((i) => i.d3)),
+    [inscritos]
+  );
+  const porPeriodo = useMemo(() => {
+    const base = inscritos
+      ? filtrarCloser(filtrarClasse(filtrarAluno(filtrarParticipantes(inscritos, termo), aluno), classes), closer)
+      : [];
+    return Object.fromEntries(CHIPS_PERIODO.map((c) => [c.valor, filtrarRecorte(base, c.valor).length]));
+  }, [inscritos, termo, aluno, classes, closer]);
 
   /** Base das porcentagens dos chips: presentes com dia marcado. */
   const comDia = COMBINACOES.reduce((s, c) => s + porDia[c.chave], 0);
+
+  function escolherDia(v: FiltroDia) {
+    setDia(v);
+    setRecorte("");
+  }
 
   function alternarClasse(c: Classe) {
     setClasses((atual) => {
@@ -281,7 +316,7 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
     toast("sucesso", "Comentário excluído.");
   }
 
-  const filtrando = Boolean(termo) || presenca !== "todos" || aluno !== "todos" || dia !== "todos" || classes.size > 0 || closer !== "todos";
+  const filtrando = Boolean(termo) || presenca !== "todos" || aluno !== "todos" || dia !== "todos" || Boolean(recorte) || classes.size > 0 || closer !== "todos";
 
   if (inscritos === null) return <Empty>Carregando…</Empty>;
   if (!inscritos.length) {
@@ -299,6 +334,7 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
         opcoesCloser={opcoesCloser}
         podeDefinirCloser={perfil.papel !== "promotor"}
         onDefinirCloser={(nome) => definirCloser(aberto.email, nome)}
+        onRegistrarCompra={onRegistrarCompra ? () => onRegistrarCompra(dadosDaCompra(aberto)) : undefined}
         onVoltar={() => setAberto(null)}
       />
     );
@@ -345,7 +381,7 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
           <div className="mt-3 space-y-1.5">
             <DiaChips
               valor={dia}
-              onChange={setDia}
+              onChange={escolherDia}
               opcoes={[
                 { valor: "d1", label: "1º dia" },
                 { valor: "d2", label: "2º dia" },
@@ -356,11 +392,31 @@ export function Participantes({ evento, vendas, perfil }: { evento: Evento; vend
             />
             <DiaChips
               valor={dia}
-              onChange={setDia}
+              onChange={escolherDia}
               opcoes={COMBINACOES.map((c) => ({ valor: c.chave, label: c.label }))}
               contagem={porDia}
               base={comDia}
             />
+            {/* Manhã e tarde (check-in por turno, pelo horário do check-in no
+                credenciamento). Exclusivo com os de cima: tocar num período
+                desliga o dia, e vice-versa. */}
+            {temPeriodos && (
+              <>
+                <DiaChips
+                  valor={recorte || "todos"}
+                  onChange={(v) => {
+                    setRecorte(v === "todos" ? "" : v);
+                    setDia("todos");
+                  }}
+                  opcoes={chipsPeriodo}
+                  contagem={porPeriodo}
+                  base={comDia}
+                />
+                {recorte && (
+                  <p className="text-xs text-muted">{RECORTES.find((r) => r.chave === recorte)?.descricao}</p>
+                )}
+              </>
+            )}
           </div>
           {/* Closer responsável pela lead (vem do painel). Só aparece quando o
               painel importado traz o closer de cada lead. */}
@@ -561,6 +617,7 @@ function Ficha({
   opcoesCloser,
   podeDefinirCloser,
   onDefinirCloser,
+  onRegistrarCompra,
   onVoltar,
 }: {
   inscrito: Inscrito;
@@ -572,6 +629,7 @@ function Ficha({
   opcoesCloser: string[];
   podeDefinirCloser: boolean;
   onDefinirCloser: (nome: string) => Promise<boolean>;
+  onRegistrarCompra?: () => void;
   onVoltar: () => void;
 }) {
   const doPainel = closerDoPainel(i);
@@ -638,6 +696,12 @@ function Ficha({
                 </Button>
               )}
             </div>
+          )}
+
+          {onRegistrarCompra && (
+            <Button variant="primary" full size="lg" className="mt-3" onClick={onRegistrarCompra}>
+              <ShoppingCart className="h-5 w-5" /> Registrar compra
+            </Button>
           )}
         </CardContent>
       </Card>
@@ -812,31 +876,41 @@ function Ficha({
 
 // ── Peças ──────────────────────────────────────────────────────────────
 
+/** Chips de período, na ordem da tela (chaves de RECORTES em lib/periodos). */
+const CHIPS_PERIODO: { valor: string; label: string }[] = [
+  { valor: "p_d2m", label: "2º dia manhã" },
+  { valor: "p_d2t", label: "2º dia tarde" },
+  { valor: "p_d3m", label: "3º dia manhã" },
+  { valor: "p_d3t", label: "3º dia tarde" },
+  { valor: "c_d2t", label: "Só tarde (2º)" },
+  { valor: "n_d2t", label: "Novos à tarde (2º)" },
+];
+
 /** Chips de dia: número e % no próprio chip; tocar no ativo desliga. */
-function DiaChips({
+function DiaChips<T extends string>({
   valor,
   onChange,
   opcoes,
   contagem,
   base,
 }: {
-  valor: FiltroDia;
-  onChange: (v: FiltroDia) => void;
-  opcoes: { valor: FiltroDia; label: string }[];
-  contagem: Record<FiltroDia, number>;
+  valor: T;
+  onChange: (v: T) => void;
+  opcoes: { valor: T; label: string }[];
+  contagem: Record<string, number>;
   base: number;
 }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {opcoes.map((o) => {
         const ativo = o.valor === valor;
-        const n = contagem[o.valor];
+        const n = contagem[o.valor] ?? 0;
         return (
           <button
             key={o.valor}
             type="button"
             aria-pressed={ativo}
-            onClick={() => onChange(ativo ? "todos" : o.valor)}
+            onClick={() => onChange(ativo ? ("todos" as T) : o.valor)}
             className={`h-7 rounded-full border px-2.5 text-xs font-medium transition-colors ${
               ativo
                 ? "border-foreground bg-foreground text-background"

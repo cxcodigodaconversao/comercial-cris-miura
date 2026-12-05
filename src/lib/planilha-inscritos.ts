@@ -181,6 +181,30 @@ export function diasDaPlanilha(linhas: LinhaPlanilha[]): string[] {
     .slice(0, 3);
 }
 
+/** A partir deste horário (hh:mm, hora do evento) a leitura conta como tarde. */
+export const CORTE_TARDE = "12:00";
+
+/** "d2" + "14:05" → "d2t"; "d2" + "09:10" → "d2m" (chaves de extras.sessoes). */
+export function turnoDe(dia: "d1" | "d2" | "d3", hhmm: string): string {
+  return `${dia}${hhmm >= CORTE_TARDE ? "t" : "m"}`;
+}
+
+const chaveColuna = (c: string) =>
+  c.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/** Colunas "Check-in D2 Manhã" / "Check-in D2 Tarde" → [coluna, "d2m" | "d2t"]. */
+function colunasDeTurno(cabecalhos: string[]): [string, string][] {
+  const out: [string, string][] = [];
+  for (const c of cabecalhos) {
+    const m = chaveColuna(c).match(/^(?:checkin)?d([123])(manha|tarde)$/);
+    if (m) out.push([c, `d${m[1]}${m[2] === "manha" ? "m" : "t"}`]);
+  }
+  return out;
+}
+
+const marcadoSim = (v: unknown) =>
+  v === true || ["sim", "s", "x", "true", "1", "presente", "yes"].includes(String(v ?? "").trim().toLowerCase());
+
 export function aplicarCredenciamento(
   base: LinhaBase[],
   linhas: LinhaPlanilha[]
@@ -196,6 +220,7 @@ export function aplicarCredenciamento(
   const removidos: string[] = [];
   const dias = diasDaPlanilha(linhas);
   const chaveDoDia = (data: string) => (["d1", "d2", "d3"] as const)[dias.indexOf(data)];
+  const colunasTurno = colunasDeTurno(linhas.length ? Object.keys(linhas[0]) : []);
 
   // "Criado em" mais comum = carga dos pré-inscritos; depois disso é porta.
   const contagem = new Map<string, number>();
@@ -288,6 +313,37 @@ export function aplicarCredenciamento(
       // Check-in sem data reconhecível ainda é presença.
       r.checkin_feito = true;
     }
+
+    // Manhã / tarde: o credenciamento não tem turno, só o horário de cada
+    // leitura. Leitura a partir do meio-dia = tarde (volta do almoço).
+    // O horário da 1ª leitura de cada dia (hora_dN, gravado nas importações
+    // anteriores) também conta, então importar ao longo do dia não perde a
+    // manhã quando o "Atualizado em" passa para a tarde. Colunas
+    // "Check-in D2 Tarde" (formato do DTC Master), se vierem, valem também.
+    // Nunca desmarca.
+    const turnos: Record<string, string> = { ...((e.sessoes as Record<string, string> | undefined) ?? {}) };
+    const antes = JSON.stringify(turnos);
+    if (txt(x["Check-in feito?"]) === "Sim") {
+      const dt = txt(x["Data e hora do check-in"]);
+      const up = txt(x["Atualizado em"]);
+      for (const ev of [dt, up]) {
+        const k = ev && chaveDia(ev) ? chaveDoDia(ev.slice(0, 10)) : undefined;
+        if (k && /^\d\d:\d\d/.test(ev!.slice(11, 16))) turnos[turnoDe(k, ev!.slice(11, 16))] = "Sim";
+      }
+    }
+    for (const k of ["d1", "d2", "d3"] as const) {
+      const h = e["hora_" + k];
+      if (r[k] && typeof h === "string" && /^\d\d:\d\d$/.test(h)) turnos[turnoDe(k, h)] = "Sim";
+    }
+    for (const [col, t] of colunasTurno) {
+      if (marcadoSim(x[col])) {
+        turnos[t] = "Sim";
+        const k = t.slice(0, 2) as "d1" | "d2" | "d3";
+        if (!r[k]) r[k] = true;
+        r.checkin_feito = true;
+      }
+    }
+    if (JSON.stringify(turnos) !== antes) e.sessoes = turnos;
   }
 
   const saida = [...porEmail.values()];
