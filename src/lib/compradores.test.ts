@@ -27,3 +27,15 @@ describe("compradoresPorParticipante", () => {
     expect(m.size).toBe(2);
   });
 });
+
+import { negociacaoDe, preservarCloserManual } from "./participantes";
+
+describe("negociação", () => {
+  it("lê o status e sobrevive à troca do painel", () => {
+    const neg = { status: "Em negociação", atendente: "Bruna", detalhe: "Entrada 2 mil", por: "Everton", em: null };
+    expect(negociacaoDe({ extras: { negociacao: neg } })).toMatchObject({ status: "Em negociação", atendente: "Bruna", detalhe: "Entrada 2 mil" });
+    expect(negociacaoDe({ extras: { negociacao: { status: "Comprou" } } })).toBeNull();
+    const [n] = preservarCloserManual([{ email: "a@x", extras: { nota: 1 } }], [{ email: "a@x", extras: { negociacao: neg } }]);
+    expect(n.extras).toMatchObject({ nota: 1, negociacao: neg });
+  });
+});

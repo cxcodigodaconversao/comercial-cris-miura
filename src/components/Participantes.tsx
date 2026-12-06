@@ -14,6 +14,8 @@ import {
   closerDoUsuario,
   closerManual,
   COMBINACOES,
+  negociacaoDe,
+  STATUS_NEGOCIACAO,
   compradoresPorParticipante,
   contarPorCloser,
   contarPorClasse,
@@ -84,6 +86,7 @@ export function Participantes({
   const [dia, setDia] = useState<FiltroDia>("todos");
   const [recorte, setRecorte] = useState("");
   const [compra, setCompra] = useState<"todos" | "compraram" | "nao">("todos");
+  const [filtroNeg, setFiltroNeg] = useState<string>("todos");
   const [classes, setClasses] = useState<Set<Classe>>(new Set());
   const [closer, setCloser] = useState<string>("todos");
   const [aberto, setAberto] = useState<Inscrito | null>(null);
@@ -98,6 +101,7 @@ export function Participantes({
     setDia("todos");
     setRecorte("");
     setCompra("todos");
+    setFiltroNeg("todos");
     setClasses(new Set());
     setCloser("todos");
     (async () => {
@@ -208,6 +212,30 @@ export function Participantes({
     }
   }
 
+  /** Status de negociação + quem atende. Mesma rota/fluxo do closer. */
+  async function definirNegociacao(email: string, status: string, atendente: string, detalhe: string) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error("Sessão expirada. Entre novamente.");
+      const res = await fetch("/api/inscritos/negociacao", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ eventoId: evento.id, email, status, atendente, detalhe }),
+      });
+      const corpo = await res.json();
+      if (!res.ok) throw new Error(corpo.error || `Erro ${res.status}.`);
+      const extras = corpo.extras as Inscrito["extras"];
+      setInscritos((l) => (l ? l.map((i) => (i.email === email ? { ...i, extras } : i)) : l));
+      setAberto((a) => (a && a.email === email ? { ...a, extras } : a));
+      toast("sucesso", status ? `Status salvo: ${status}${atendente ? ` · ${atendente}` : ""}.` : "Status removido.");
+      return true;
+    } catch (e) {
+      toast("erro", "Não foi possível salvar o status.", (e as Error).message);
+      return false;
+    }
+  }
+
   const { usuarios } = useUsuarios();
   const opcoesCloser = useMemo(
     () =>
@@ -217,6 +245,13 @@ export function Participantes({
       ),
     [inscritos, usuarios]
   );
+  /** Quem pode estar atendendo: equipe ativa (menos promotor) + closers da base. */
+  const opcoesAtendente = useMemo(() => {
+    const nomes = usuarios.filter((u) => u.ativo && u.papel !== "promotor").map((u) => u.nome.trim());
+    for (const c of opcoesCloser) if (!nomes.some((n) => n.toLowerCase() === c.toLowerCase())) nomes.push(c);
+    return nomes.filter(Boolean).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [usuarios, opcoesCloser]);
+
 
   const lista = useMemo(
     () =>
@@ -229,9 +264,11 @@ export function Participantes({
               ),
               closer
             )
-          ).filter((i) => compra === "todos" || compradores.has(i.email) === (compra === "compraram"))
+          )
+            .filter((i) => compra === "todos" || compradores.has(i.email) === (compra === "compraram"))
+            .filter((i) => filtroNeg === "todos" || (negociacaoDe(i)?.status === filtroNeg && !compradores.has(i.email)))
         : [],
-    [inscritos, termo, presenca, aluno, dia, recorte, classes, closer, compra, compradores]
+    [inscritos, termo, presenca, aluno, dia, recorte, classes, closer, compra, compradores, filtroNeg]
   );
 
   /** Contagem por classe respeitando os OUTROS filtros (busca, presença,
@@ -351,7 +388,7 @@ export function Participantes({
     toast("sucesso", "Comentário excluído.");
   }
 
-  const filtrando = Boolean(termo) || presenca !== "todos" || aluno !== "todos" || dia !== "todos" || Boolean(recorte) || compra !== "todos" || classes.size > 0 || closer !== "todos";
+  const filtrando = Boolean(termo) || presenca !== "todos" || aluno !== "todos" || dia !== "todos" || Boolean(recorte) || compra !== "todos" || filtroNeg !== "todos" || classes.size > 0 || closer !== "todos";
 
   if (inscritos === null) return <Empty>Carregando…</Empty>;
   if (!inscritos.length) {
@@ -369,6 +406,11 @@ export function Participantes({
         opcoesCloser={opcoesCloser}
         podeDefinirCloser={perfil.papel !== "promotor"}
         onDefinirCloser={(nome) => definirCloser(aberto.email, nome)}
+        opcoesAtendente={opcoesAtendente}
+        atendentePadrao={perfil.nome}
+        onDefinirNegociacao={
+          perfil.papel !== "promotor" ? (st, at, det) => definirNegociacao(aberto.email, st, at, det) : undefined
+        }
         onRegistrarCompra={onRegistrarCompra ? () => onRegistrarCompra(dadosDaCompra(aberto)) : undefined}
         onVoltar={() => setAberto(null)}
       />
@@ -416,6 +458,17 @@ export function Participantes({
                 { valor: "todos", label: "Compraram ou não" },
                 { valor: "compraram", label: `Compraram · ${compradores.size}` },
                 { valor: "nao", label: "Ainda não compraram" },
+              ]}
+            />
+            <Chips<string>
+              valor={filtroNeg}
+              onChange={setFiltroNeg}
+              opcoes={[
+                { valor: "todos", label: "Qualquer status" },
+                ...STATUS_NEGOCIACAO.map((st) => ({
+                  valor: st,
+                  label: `${st} · ${(inscritos ?? []).filter((i) => negociacaoDe(i)?.status === st && !compradores.has(i.email)).length}`,
+                })),
               ]}
             />
           </div>
@@ -596,6 +649,23 @@ export function Participantes({
                     </span>
                   )}
                   <span className="block truncate text-sm font-medium">{i.nome}</span>
+                  {negociacaoDe(i) && !compradores.has(i.email) && (
+                    <>
+                      <span
+                        className={`my-0.5 inline-block max-w-full truncate rounded-md border px-2 py-0.5 text-xs font-bold ${
+                          negociacaoDe(i)!.status === "Não vai fechar"
+                            ? "border-destructive bg-danger-weak text-destructive"
+                            : "border-warning bg-warning-weak text-warning"
+                        }`}
+                      >
+                        {negociacaoDe(i)!.status}
+                        {negociacaoDe(i)!.atendente ? ` · ${negociacaoDe(i)!.atendente}` : ""}
+                      </span>
+                      {negociacaoDe(i)!.detalhe && (
+                        <span className="block truncate text-xs italic text-muted-foreground">{negociacaoDe(i)!.detalhe}</span>
+                      )}
+                    </>
+                  )}
                   <span className="block truncate text-xs text-muted-foreground">
                     {rotulosPresenca(i).length ? "Presente" : "Sem check-in"}
                     {i.contatoConfirmou === "Confirmou" ? " · Confirmou" : ""}
@@ -670,6 +740,9 @@ function Ficha({
   opcoesCloser,
   podeDefinirCloser,
   onDefinirCloser,
+  opcoesAtendente,
+  atendentePadrao,
+  onDefinirNegociacao,
   onRegistrarCompra,
   onVoltar,
 }: {
@@ -682,6 +755,9 @@ function Ficha({
   opcoesCloser: string[];
   podeDefinirCloser: boolean;
   onDefinirCloser: (nome: string) => Promise<boolean>;
+  opcoesAtendente: string[];
+  atendentePadrao: string;
+  onDefinirNegociacao?: (status: string, atendente: string, detalhe: string) => Promise<boolean>;
   onRegistrarCompra?: () => void;
   onVoltar: () => void;
 }) {
@@ -692,6 +768,24 @@ function Ficha({
   useEffect(() => setEscolha(manual ?? ""), [manual, i.email]);
   // Se o nome salvo não está mais entre as opções, continua selecionável.
   const opcoes = manual && !opcoesCloser.includes(manual) ? [...opcoesCloser, manual] : opcoesCloser;
+
+  const neg = negociacaoDe(i);
+  const [stNeg, setStNeg] = useState(neg?.status ?? "");
+  const [atNeg, setAtNeg] = useState(neg?.atendente ?? "");
+  const [detNeg, setDetNeg] = useState(neg?.detalhe ?? "");
+  const [salvandoNeg, setSalvandoNeg] = useState(false);
+  useEffect(() => {
+    setStNeg(neg?.status ?? "");
+    setAtNeg(neg?.atendente ?? "");
+    setDetNeg(neg?.detalhe ?? "");
+  }, [neg?.status, neg?.atendente, neg?.detalhe, i.email]);
+  const opcoesAt = atNeg && !opcoesAtendente.includes(atNeg) ? [...opcoesAtendente, atNeg] : opcoesAtendente;
+  async function salvarNegociacao(status: string, atendente: string, detalhe: string) {
+    if (!onDefinirNegociacao) return;
+    setSalvandoNeg(true);
+    await onDefinirNegociacao(status, atendente, detalhe);
+    setSalvandoNeg(false);
+  }
 
   async function salvarCloser() {
     setSalvandoCloser(true);
@@ -766,6 +860,93 @@ function Ficha({
             <Button variant="primary" full size="lg" className="mt-3" onClick={onRegistrarCompra}>
               <ShoppingCart className="h-5 w-5" /> Registrar compra
             </Button>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Status de negociação: toca no status, escolhe quem atende e salva.
+          Aparece na lista de participantes em laranja. */}
+      <Card className={`mb-3 ${neg ? "border-2 border-warning bg-warning-weak" : ""}`}>
+        <CardContent className="pt-4">
+          <SectionLabel>Status de negociação</SectionLabel>
+          {onDefinirNegociacao ? (
+            <>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {["", ...STATUS_NEGOCIACAO].map((st) => {
+                  const ativo = stNeg === st;
+                  return (
+                    <button
+                      key={st || "nenhum"}
+                      type="button"
+                      aria-pressed={ativo}
+                      onClick={() => {
+                        setStNeg(st);
+                        if (st && !atNeg) setAtNeg(atendentePadrao);
+                      }}
+                      className={`h-9 rounded-full border px-3 text-sm font-medium transition-colors ${
+                        ativo
+                          ? "border-warning bg-warning text-white"
+                          : "border-border-strong bg-card text-muted-foreground hover:bg-muted"
+                      }`}
+                    >
+                      {st || "Sem status"}
+                    </button>
+                  );
+                })}
+              </div>
+              {stNeg && (
+                <Field label="Quem está atendendo" className="mb-0 mt-3">
+                  <Select value={atNeg} onChange={(e) => setAtNeg(e.target.value)} aria-label="Quem está atendendo">
+                    <option value="">Ninguém definido</option>
+                    {opcoesAt.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              {stNeg && (
+                <Field
+                  label={stNeg === "Não vai fechar" ? "Justificativa: por que não vai fechar?" : "O que está negociando?"}
+                  className="mb-0 mt-3"
+                >
+                  <Textarea
+                    rows={3}
+                    value={detNeg}
+                    onChange={(e) => setDetNeg(e.target.value)}
+                    placeholder={
+                      stNeg === "Não vai fechar"
+                        ? "Ex.: sem dinheiro agora, sócio não aprovou..."
+                        : "Ex.: quer entrada de R$ 2 mil e o resto em 12x, vai falar com o marido..."
+                    }
+                  />
+                </Field>
+              )}
+              <Button
+                variant="accent"
+                full
+                className="mt-3"
+                disabled={
+                  salvandoNeg ||
+                  (stNeg === (neg?.status ?? "") && atNeg === (neg?.atendente ?? "") && detNeg === (neg?.detalhe ?? ""))
+                }
+                onClick={() => salvarNegociacao(stNeg, stNeg ? atNeg : "", stNeg ? detNeg : "")}
+              >
+                {salvandoNeg ? "Salvando..." : "Salvar status"}
+              </Button>
+              {neg?.por && (
+                <p className="mt-1.5 text-xs text-muted">
+                  Atualizado por {neg.por}
+                  {neg.em ? ` em ${new Date(neg.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="mt-1 text-sm">
+              {neg ? `${neg.status}${neg.atendente ? ` · ${neg.atendente}` : ""}` : "Sem status"}
+              {neg?.detalhe && <span className="mt-1 block whitespace-pre-wrap text-muted-foreground">{neg.detalhe}</span>}
+            </p>
           )}
         </CardContent>
       </Card>

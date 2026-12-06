@@ -277,16 +277,53 @@ export function preservarCloserManual<T extends { email: string; extras: Record<
   novos: T[],
   antigos: { email: string; extras: Record<string, unknown> | null }[]
 ): T[] {
-  const manual = new Map<string, string>();
+  // O que o time digita no app (closer e status de negociação) sobrevive à troca do painel.
+  const manual = new Map<string, Record<string, unknown>>();
   for (const a of antigos) {
+    const guardar: Record<string, unknown> = {};
     const c = texto(a.extras?.closer_manual);
-    if (c) manual.set(a.email, c);
+    if (c) guardar.closer_manual = c;
+    if (a.extras?.negociacao && typeof a.extras.negociacao === "object") guardar.negociacao = a.extras.negociacao;
+    if (Object.keys(guardar).length) manual.set(a.email, guardar);
   }
   if (!manual.size) return novos;
   return novos.map((n) => {
-    const c = manual.get(n.email);
-    return c ? { ...n, extras: { ...n.extras, closer_manual: c } } : n;
+    const g = manual.get(n.email);
+    return g ? { ...n, extras: { ...n.extras, ...g } } : n;
   });
+}
+
+// ── Status de negociação ────────────────────────────────────────────────
+//
+// Digitado na ficha (rota /api/inscritos/negociacao), fica em
+// extras.negociacao = { status, atendente, por, em }. Serve para o gestor
+// ver na lista quem está "em cima do muro" e quem está cuidando.
+
+// "Comprou" não é status: vem do registro da venda (selo COMPROU).
+export const STATUS_NEGOCIACAO = ["Em negociação", "Não vai fechar"] as const;
+export type StatusNegociacao = (typeof STATUS_NEGOCIACAO)[number];
+
+export type Negociacao = {
+  status: StatusNegociacao;
+  atendente: string | null;
+  /** O que está negociando (Em negociação) ou a justificativa (Não vai fechar). */
+  detalhe: string | null;
+  por: string | null;
+  em: string | null;
+};
+
+export function negociacaoDe(i: { extras: Record<string, unknown> }): Negociacao | null {
+  const n = i.extras.negociacao as Record<string, unknown> | undefined;
+  if (!n || typeof n !== "object") return null;
+  const status = texto(n.status);
+  if (!status || !(STATUS_NEGOCIACAO as readonly string[]).includes(status)) return null;
+  return {
+    status: status as StatusNegociacao,
+    atendente: texto(n.atendente),
+    detalhe: texto(n.detalhe),
+    por: texto(n.por),
+    em: texto(n.em),
+  };
 }
 
 /**
