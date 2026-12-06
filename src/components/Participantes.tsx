@@ -14,6 +14,7 @@ import {
   closerDoUsuario,
   closerManual,
   COMBINACOES,
+  compradoresPorParticipante,
   contarPorCloser,
   contarPorClasse,
   contarPorDia,
@@ -40,6 +41,11 @@ import {
 } from "@/lib/participantes";
 import { filtrarRecorte, RECORTES, temTurnos } from "@/lib/periodos";
 import type { Abordagem, Evento, Usuario, Venda } from "@/lib/types";
+
+/** O que a lista precisa de uma venda (a rota de compradores traz só isso). */
+type Comprador = Pick<Venda, "id" | "cliente" | "email" | "telefone" | "closerNome" | "produto" | "dataVenda"> & {
+  valor: number | null;
+};
 import { useUsuarios } from "@/lib/useUsuarios";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -77,6 +83,7 @@ export function Participantes({
   const [aluno, setAluno] = useState<FiltroAluno>("todos");
   const [dia, setDia] = useState<FiltroDia>("todos");
   const [recorte, setRecorte] = useState("");
+  const [compra, setCompra] = useState<"todos" | "compraram" | "nao">("todos");
   const [classes, setClasses] = useState<Set<Classe>>(new Set());
   const [closer, setCloser] = useState<string>("todos");
   const [aberto, setAberto] = useState<Inscrito | null>(null);
@@ -90,6 +97,7 @@ export function Participantes({
     setAluno("todos");
     setDia("todos");
     setRecorte("");
+    setCompra("todos");
     setClasses(new Set());
     setCloser("todos");
     (async () => {
@@ -115,15 +123,42 @@ export function Participantes({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [evento.id]);
 
-  /** E-mails que já compraram — o selo "Comprou" na lista sai daqui. */
+  /** Vendas de TODOS os closers do evento (a rota passa por cima do RLS,
+   *  que só mostra ao closer as vendas dele). Enquanto não chega, ou se
+   *  falhar, vale o que o app já tem carregado. */
+  const [todasVendas, setTodasVendas] = useState<Comprador[] | null>(null);
+  useEffect(() => {
+    setTodasVendas(null);
+    let ativo = true;
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const token = data.session?.access_token;
+        if (!token) return;
+        const res = await fetch(`/api/inscritos/compradores?eventoId=${encodeURIComponent(evento.id)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const corpo = (await res.json()) as { compradores: Comprador[] };
+        if (ativo) setTodasVendas(corpo.compradores);
+      } catch {
+        /* fica com as vendas carregadas */
+      }
+    })();
+    return () => {
+      ativo = false;
+    };
+    // Venda nova (vendas muda pelo Realtime) também atualiza a lista.
+  }, [evento.id, vendas.length]);
+
+  /** Quem já comprou, pelo e-mail do participante — o selo COMPROU sai daqui.
+   *  Casa por e-mail, telefone ou nome (ver compradoresPorParticipante). */
   const compradores = useMemo(() => {
-    const m = new Map<string, Venda[]>();
-    for (const v of vendas) {
-      const e = normalizarEmail(v.email);
-      if (e) m.set(e, [...(m.get(e) ?? []), v]);
-    }
-    return m;
-  }, [vendas]);
+    const fonte: Comprador[] = [...(todasVendas ?? [])];
+    const ids = new Set(fonte.map((v) => v.id));
+    for (const v of vendas) if (!ids.has(v.id)) fonte.push(v);
+    return compradoresPorParticipante(inscritos ?? [], fonte);
+  }, [todasVendas, vendas, inscritos]);
 
   const porEmail = useMemo(() => abordagensPorEmail(abordagens), [abordagens]);
 
@@ -194,9 +229,9 @@ export function Participantes({
               ),
               closer
             )
-          )
+          ).filter((i) => compra === "todos" || compradores.has(i.email) === (compra === "compraram"))
         : [],
-    [inscritos, termo, presenca, aluno, dia, recorte, classes, closer]
+    [inscritos, termo, presenca, aluno, dia, recorte, classes, closer, compra, compradores]
   );
 
   /** Contagem por classe respeitando os OUTROS filtros (busca, presença,
@@ -316,7 +351,7 @@ export function Participantes({
     toast("sucesso", "Comentário excluído.");
   }
 
-  const filtrando = Boolean(termo) || presenca !== "todos" || aluno !== "todos" || dia !== "todos" || Boolean(recorte) || classes.size > 0 || closer !== "todos";
+  const filtrando = Boolean(termo) || presenca !== "todos" || aluno !== "todos" || dia !== "todos" || Boolean(recorte) || compra !== "todos" || classes.size > 0 || closer !== "todos";
 
   if (inscritos === null) return <Empty>Carregando…</Empty>;
   if (!inscritos.length) {
@@ -372,6 +407,15 @@ export function Participantes({
                 { valor: "todos", label: "Alunos e não alunos" },
                 { valor: "alunos", label: "Alunos" },
                 { valor: "nao_alunos", label: "Não alunos" },
+              ]}
+            />
+            <Chips<"todos" | "compraram" | "nao">
+              valor={compra}
+              onChange={setCompra}
+              opcoes={[
+                { valor: "todos", label: "Compraram ou não" },
+                { valor: "compraram", label: `Compraram · ${compradores.size}` },
+                { valor: "nao", label: "Ainda não compraram" },
               ]}
             />
           </div>
@@ -511,7 +555,12 @@ export function Participantes({
         <Card>
           <CardContent className="divide-y divide-border pt-0">
             {lista.map((i) => (
-              <div key={i.email} className="flex items-center gap-3">
+              <div
+                key={i.email}
+                className={`flex items-center gap-3 ${
+                  compradores.has(i.email) ? "-mx-4 border-l-8 border-l-success bg-success-weak px-4" : ""
+                }`}
+              >
               {/* Instagram a um toque, sem abrir a ficha: é como o time
                   reconhece a pessoa no salão. Fica fora do botão da linha
                   (link dentro de botão não é HTML válido). */}
@@ -541,6 +590,11 @@ export function Participantes({
                 className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left"
               >
                 <span className="min-w-0 flex-1">
+                  {compradores.has(i.email) && (
+                    <span className="mb-1 inline-block rounded-md bg-success px-2.5 py-1 text-base font-extrabold uppercase tracking-wider text-white">
+                      ✓ COMPROU
+                    </span>
+                  )}
                   <span className="block truncate text-sm font-medium">{i.nome}</span>
                   <span className="block truncate text-xs text-muted-foreground">
                     {rotulosPresenca(i).length ? "Presente" : "Sem check-in"}
@@ -560,7 +614,7 @@ export function Participantes({
                     </span>
                   )}
                   {compradores.get(i.email)?.[0] && (
-                    <span className="block truncate text-xs text-success">
+                    <span className="block truncate text-xs font-semibold text-success">
                       Vendido por {compradores.get(i.email)![0].closerNome}
                     </span>
                   )}
@@ -594,7 +648,6 @@ export function Participantes({
                       Acadêmico
                     </Badge>
                   )}
-                  {compradores.has(i.email) && <Badge tone="success">Comprou</Badge>}
                 </span>
               </button>
               </div>
@@ -621,7 +674,7 @@ function Ficha({
   onVoltar,
 }: {
   inscrito: Inscrito;
-  vendas: Venda[];
+  vendas: Comprador[];
   abordagens: Abordagem[];
   onRegistrar: (observacao: string) => Promise<boolean>;
   /** Só vem para admin. */
@@ -665,6 +718,17 @@ function Ficha({
       <Button variant="ghost" size="sm" className="mb-2" onClick={onVoltar}>
         <ArrowLeft className="h-4 w-4" /> Todos os participantes
       </Button>
+
+      {vendas.length > 0 && (
+        <div className="mb-3 rounded-xl bg-success px-4 py-4 text-center text-white">
+          <p className="text-3xl font-extrabold uppercase tracking-widest">✓ COMPROU</p>
+          <p className="mt-1 text-sm">
+            {vendas
+              .map((v) => [v.produto, v.valor !== null ? fmtVal(v.valor) : null, `vendido por ${v.closerNome}`].filter(Boolean).join(" · "))
+              .join(" | ")}
+          </p>
+        </div>
+      )}
 
       <Card className="mb-3">
         <CardContent className="pt-4">
@@ -798,7 +862,7 @@ function Ficha({
             <SectionLabel>Já comprou</SectionLabel>
             {vendas.map((v) => (
               <p key={v.id} className="mt-1 text-sm">
-                <span className="num font-medium">{fmtVal(v.valor)}</span>
+                <span className="num font-medium">{v.valor !== null ? fmtVal(v.valor) : v.produto ?? "Venda"}</span>
                 <span className="text-muted"> · {v.closerNome}</span>
               </p>
             ))}

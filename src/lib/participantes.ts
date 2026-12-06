@@ -497,3 +497,47 @@ export function abordagensPorEmail(abordagens: Abordagem[]): Map<string, Abordag
   }
   return m;
 }
+
+// ── Compradores ─────────────────────────────────────────────────────────
+//
+// A venda é digitada na aba Registrar e muitas vezes o e-mail não bate com
+// o do credenciamento (e-mail pessoal x do consultório, venda sem e-mail).
+// Casa a venda com o participante nesta ordem: e-mail, telefone (DDD + 8
+// últimos dígitos) e, por último, nome completo idêntico (sem acento e
+// caixa) quando só um participante tem aquele nome.
+
+const chaveTel = (tel: string | null | undefined): string | null => {
+  let d = digitos(tel);
+  if (d.length >= 12 && d.startsWith("55")) d = d.slice(2);
+  d = d.replace(/^0+/, "");
+  return d.length >= 10 ? d.slice(0, 2) + d.slice(-8) : null;
+};
+const chaveNome = (s: string | null | undefined) => semAcento(String(s ?? "")).replace(/\s+/g, " ");
+
+/** Vendas de cada participante, pela chave `email` do participante. */
+export function compradoresPorParticipante<V extends { email: string | null; telefone: string | null; cliente: string }>(
+  inscritos: Inscrito[],
+  vendas: V[]
+): Map<string, V[]> {
+  const porEmail = new Map<string, Inscrito>();
+  const porTel = new Map<string, Inscrito>();
+  const porNome = new Map<string, Inscrito | null>();
+  for (const i of inscritos) {
+    porEmail.set(i.email.trim().toLowerCase(), i);
+    for (const t of [i.whatsapp, i.extras.telefone as string | undefined]) {
+      const k = chaveTel(t);
+      if (k && !porTel.has(k)) porTel.set(k, i);
+    }
+    const n = chaveNome(i.nome);
+    if (n.includes(" ")) porNome.set(n, porNome.has(n) ? null : i);
+  }
+  const m = new Map<string, V[]>();
+  for (const v of vendas) {
+    const e = String(v.email ?? "").trim().toLowerCase();
+    const k = chaveTel(v.telefone);
+    const i =
+      (e && porEmail.get(e)) || (k && porTel.get(k)) || porNome.get(chaveNome(v.cliente)) || null;
+    if (i) m.set(i.email, [...(m.get(i.email) ?? []), v]);
+  }
+  return m;
+}
