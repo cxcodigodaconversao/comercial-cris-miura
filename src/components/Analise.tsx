@@ -8,7 +8,8 @@ import { fmtVal } from "@/lib/config";
 import { gerarHtmlRelatorio, montarRelatorio, type EventoRelatorio, type InscritoDoEvento } from "@/lib/relatorio-vendas-score";
 import { SELECT_VENDA } from "@/lib/consultas";
 import { calcularAnalise, type Analise as Numeros, type Classe, type Contagem, type Inscrito } from "@/lib/analise";
-import { abordagensPorMembro, resumoDias, resumoPorCloser } from "@/lib/participantes";
+import { abordagensPorMembro, compradoresPorParticipante, resumoDias, resumoPorCloser } from "@/lib/participantes";
+import { exportarClintExcel } from "@/lib/exportar-clint";
 import type { Abordagem, Evento, Usuario, Venda } from "@/lib/types";
 import { Button } from "./ui/button";
 import { Card, CardContent, Empty, SectionLabel } from "./ui/card";
@@ -146,6 +147,7 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
         </>
       ) : (
         <>
+          <CardPlanilhaClint />
           {/* ── Conversão: o que só o app consegue mostrar ────────────── */}
           <Card className="mb-3 border-accent">
             <CardContent className="pt-4">
@@ -302,6 +304,45 @@ export function Analise({ evento, vendas, perfil }: { evento: Evento; vendas: Ve
       )}
     </>
   );
+
+  /** Baixa a planilha com TODOS os inscritos do evento e a tag do lead score (src/lib/exportar-clint.ts). */
+  function CardPlanilhaClint() {
+    const [gerando, setGerando] = useState(false);
+    async function baixar() {
+      if (!inscritos?.length) return;
+      setGerando(true);
+      try {
+        const compradores = new Set(
+          [...compradoresPorParticipante(inscritos, vendas).keys()].map((e) => e.trim().toLowerCase())
+        );
+        await exportarClintExcel(inscritos, compradores, evento.nome);
+        toast("sucesso", "Planilha baixada.", `${inscritos.length} leads com a tag do lead score.`);
+      } catch (e) {
+        toast("erro", "Não foi possível gerar a planilha.", (e as Error).message);
+      } finally {
+        setGerando(false);
+      }
+    }
+    return (
+      <Card className="mb-3">
+        <CardContent className="pt-4">
+          <SectionLabel>Planilha para a Clint</SectionLabel>
+          <p className="mt-1 text-sm text-muted">
+            Todos os {inscritos?.length ?? 0} leads deste evento (foram ou não), com nome, e-mail, telefone e a tag
+            do lead score (ex.: &quot;Lead Score A&quot;). Quem comprou leva também a tag &quot;Comprou&quot;.
+          </p>
+          <Button variant="outline" full className="mt-3" disabled={gerando} onClick={() => void baixar()}>
+            <Download className="h-4 w-4" />
+            {gerando ? "Gerando..." : "Baixar planilha para a Clint (.xlsx)"}
+          </Button>
+          <p className="mt-1 text-xs text-muted">
+            Na Clint, importe a 1ª aba (&quot;Importar na Clint&quot;) e ligue a coluna Tags ao campo de tags. A aba
+            &quot;Detalhes&quot; traz nota, tipo de venda, faturamento, presença e closer para conferência.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
 
   /**
    * Fica no FIM da tela de propósito: atualizar a base é tarefa ocasional do
